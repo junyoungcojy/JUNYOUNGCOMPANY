@@ -201,9 +201,24 @@ input:focus,select:focus{border-color:var(--text)}
 .mv-chk.done::after{content:'✓';color:#fff;font-size:10px;font-weight:700;line-height:1}
 .mv-chk.disabled{background:var(--text);border-color:var(--text);cursor:default}
 .mv-chk.all-done{background:var(--green);border-color:var(--green)}
+body:not(.is-owner) [data-owner]{display:none!important}
+input[type=checkbox]{-webkit-appearance:auto;appearance:auto;accent-color:#1565c0;padding:0;flex:none}
+.btn-dark:hover{background:var(--text);color:var(--bg)}
 </style>
 </head>
 <body>
+<div id="login" style="position:fixed;inset:0;z-index:10000;background:var(--bg2);color:var(--text);display:flex;align-items:center;justify-content:center;padding:20px">
+  <div id="login-wait" style="font-size:13px;color:var(--text3)">확인 중...</div>
+  <form id="login-form" style="display:none;width:100%;max-width:320px;background:var(--bg);border:0.5px solid var(--border);border-radius:16px;padding:24px 20px">
+    <div class="logo">THE NORTH FACE</div><div class="store-nm" style="margin-bottom:18px">현대백화점 충청점</div>
+    <label for="login-pw" style="font-size:12px;color:var(--text2);display:block;margin-bottom:6px">비밀번호</label>
+    <input type="password" id="login-pw" autocomplete="current-password" style="font-size:16px;margin-bottom:10px;min-height:44px">
+    <label style="display:flex;align-items:center;gap:8px;font-size:13px;min-height:32px"><input type="checkbox" id="login-show" style="width:18px;height:18px;margin:0"> 비밀번호 보기</label>
+    <label style="display:flex;align-items:center;gap:8px;font-size:13px;min-height:32px;margin-bottom:10px"><input type="checkbox" id="login-keep" checked style="width:18px;height:18px;margin:0"> 이 기기에서 로그인 유지</label>
+    <div id="login-err" role="alert" style="font-size:12px;color:var(--red);min-height:18px;margin-bottom:6px"></div>
+    <button class="btn btn-dark" id="login-btn" style="width:100%;min-height:44px;font-size:14px">로그인</button>
+  </form>
+</div>
 <div class="app">
   <div class="offline-bar" id="offline-bar">오프라인 — 인터넷 연결 확인</div>
   <div class="hdr">
@@ -211,6 +226,7 @@ input:focus,select:focus{border-color:var(--text)}
     <div style="display:flex;align-items:center;gap:7px">
       <span style="font-size:10px;color:var(--text3)" id="sync-lbl">연결 중...</span>
       <div class="sync-dot" id="sync-dot"></div>
+      <button type="button" class="btn btn-sm" id="acct-btn" onclick="openAcct()" style="min-height:30px"></button>
     </div>
   </div>
   <div class="tabs">
@@ -366,7 +382,7 @@ input:focus,select:focus{border-color:var(--text)}
     <div class="stat-grid" id="off-stats"></div>
     <div id="today-off-box" style="background:var(--bg);border:0.5px solid var(--border);border-radius:10px;padding:10px;margin-bottom:10px"></div>
     <div id="staff-list"></div>
-    <div class="card">
+    <div class="card" data-owner>
       <div style="font-size:11px;font-weight:600;color:var(--text3);margin-bottom:8px">직원 추가</div>
       <div style="display:flex;gap:5px;flex-wrap:wrap">
         <select id="new-role" style="flex:1;min-width:90px;margin:0"><option value="점장">점장</option><option value="시니어">시니어</option><option value="주니어">주니어</option><option value="파트">파트타임</option></select>
@@ -393,10 +409,17 @@ input:focus,select:focus{border-color:var(--text)}
 </div>
 
 <script type="module">
-import{initializeApp}from"https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import{initializeApp,getApps}from"https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import{getAuth,onAuthStateChanged,signInWithEmailAndPassword,signOut,setPersistence,browserLocalPersistence,browserSessionPersistence,inMemoryPersistence,updatePassword}from"https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import{getFirestore,doc,runTransaction,onSnapshot}from"https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 const FB={apiKey:"AIzaSyBgdV3uZDrQiibjy5Ixn2iA_pPOwg6CxgA",authDomain:"northface-chungjung.firebaseapp.com",projectId:"northface-chungjung",storageBucket:"northface-chungjung.firebasestorage.app",messagingSenderId:"475467571780",appId:"1:475467571780:web:ea1399d99f939d26391211"};
-const db=getFirestore(initializeApp(FB));
+const app=initializeApp(FB);
+const db=getFirestore(app),auth=getAuth(app);
+/* 계정 구분용 번호(비밀번호 아님). 실제 권한은 Firebase 규칙이 서버에서 확인 */
+const ROLES={'gOzgWU7N00TvDM0PTyKYmG5ikGh2':'owner','IZJ5z0a61bWF16R3SQZmhizYvls2':'staff'};
+const MAIL={staff:'staff@northface-chungjung.firebaseapp.com',owner:'owner@northface-chungjung.firebaseapp.com'};
+let ROLE='',started=false;
+const isOwner=()=>ROLE==='owner';
 
 const SHEET_ID='1SbfcYYbLYh9NlkhDQL6GHqgceYtbojufJ954Q5u1pzM';
 const SHEETS=[{name:'매장재고',label:'매장'},{name:'지2창고',label:'지하2층'},{name:'지3창고',label:'지하3층'},{name:'지4창고',label:'지하4층'},{name:'외부창고',label:'외부창고'}];
@@ -452,7 +475,7 @@ function diff(from,to){
   const A=flat(from),B=flat(to),ops=[];
   B.forEach((v,k)=>{const o=A.get(k);if(!o)ops.push({op:'add',path:v.path,item:clone(v.item)});else if(!sameItem(o.item,v.item))ops.push({op:'edit',path:v.path,item:clone(v.item)});});
   A.forEach((v,k)=>{if(!B.has(k))ops.push({op:'del',path:v.path,item:clone(v.item)});});
-  return ops;
+  return isOwner()?ops:ops.filter(o=>o.path[0]!=='staff');
 }
 function applyOps(d,ops){
   ops.forEach(o=>{
@@ -496,7 +519,7 @@ function onServer(s){
   if(!s.exists()&&s.metadata.fromCache)return;
   const ops=diff(BASE,DB);
   if(s.exists())BASE=norm(clone(s.data()));
-  else{BASE=norm();if(!ops.some(o=>o.path[0]==='staff'))ops.push(...defS().map(x=>({op:'add',path:['staff'],item:x})));}
+  else{BASE=norm();if(isOwner()&&!ops.some(o=>o.path[0]==='staff'))ops.push(...defS().map(x=>({op:'add',path:['staff'],item:x})));}
   DB=applyOps(clone(BASE),ops);
   keepLocal();showSync();
   if(!isTyping())renderAll();else renderLater=true;
@@ -516,7 +539,7 @@ function toast(msg,undo){
   b.onclick=()=>{t.style.display='none';undo();};t.appendChild(b);t.style.display='flex';
   clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.style.display='none';},7000);
 }
-function defS(){return[{id:'s1',role:'점장',name:'장준영'},{id:'s2',role:'시니어',name:'공석'},{id:'s3',role:'주니어',name:'이아연'}];}
+function defS(){return[{id:'s1',role:'점장',name:'점장'},{id:'s2',role:'시니어',name:'시니어'},{id:'s3',role:'주니어',name:'주니어'}];}
 function setSyncOk(){document.getElementById('sync-dot').className='sync-dot ok';document.getElementById('sync-lbl').textContent='실시간 연결됨';document.getElementById('offline-bar').classList.remove('show');}
 function setSyncErr(){document.getElementById('sync-dot').className='sync-dot err';document.getElementById('sync-lbl').textContent='오프라인';document.getElementById('offline-bar').classList.add('show');}
 function renderAll(){renderTasks();['in','out','pickup'].forEach(t=>{if(document.getElementById('panel-'+t).classList.contains('active'))renderMv(t);});if(document.getElementById('panel-calendar').classList.contains('active'))renderCal();if(document.getElementById('panel-off').classList.contains('active'))renderOff();}
@@ -780,7 +803,7 @@ window.addMv=function(type){
 window.checkMv=function(key,ds,id){
   const items=getMvItems(key,ds);const i=items.find(x=>x.id===id);if(!i)return;
   i.checked=!i.checked;
-  if(i.checked){const n=new Date();i.checkedAt=p2(n.getHours())+':'+p2(n.getMinutes());}else i.checkedAt=null;
+  if(i.checked){const n=new Date();i.checkedAt=p2(n.getHours())+':'+p2(n.getMinutes());i.doneTs=n.getTime();}else{i.checkedAt=null;i.doneTs=null;}
   saveMain();
   const type=key.replace('mv_','');renderMv(type);renderTasks();
   if(i.checked&&ds!==fmt(dates[type]))toast(i.pno+' 완료 → '+ds+' 날짜에 보관됨',()=>{const x=getMvItems(key,ds).find(v=>v.id===id);if(x&&x.checked)checkMv(key,ds,id);});
@@ -1033,6 +1056,7 @@ window.clearPickupSearch=function(){
   document.getElementById('pickup-search').value='';
   document.getElementById('pickup-search-result').innerHTML='';
 };
+function doneLbl(i){if(!i.doneTs)return i.checkedAt;const d=new Date(i.doneTs);return(d.getMonth()+1)+'/'+d.getDate()+' '+i.checkedAt;}
 function mvPickupRow(i,ds,carry){
   return`<div class="mv-row ${carry?'carry':''}">
     <div class="mv-chk ${i.checked?'done':''}" onclick="checkMv('mv_pickup','${ds}','${i.id}')"></div>
@@ -1047,7 +1071,7 @@ function mvPickupRow(i,ds,carry){
       <div class="mv-meta">
         <button type="button" class="bdg bdg-time loc-chg" onclick="openLoc('${ds}','${i.id}')">창고: ${esc(i.loc||'선택')} ▾</button>
         ${i.note?`<span class="mv-chip">${esc(i.note)}</span>`:''}
-        ${i.checkedAt?`<span class="mv-done-time">완료 ${i.checkedAt}</span>`:''}
+        ${i.checkedAt?`<span class="mv-done-time">완료 ${doneLbl(i)}</span>`:''}
       </div>
     </div>
     <button class="mv-del" onclick="delMv('mv_pickup','${ds}','${i.id}')">✕</button>
@@ -1068,7 +1092,7 @@ function mvPickupRowHL(i,ds,sq){
       <div class="mv-meta">
         <button type="button" class="bdg bdg-time loc-chg" onclick="openLoc('${ds}','${i.id}')">창고: ${i.loc?hlPick(i.loc,sq):'선택'} ▾</button>
         ${i.note?`<span class="mv-chip">${hlPick(i.note,sq)}</span>`:''}
-        ${i.checkedAt?`<span class="mv-done-time">완료 ${i.checkedAt}</span>`:''}
+        ${i.checkedAt?`<span class="mv-done-time">완료 ${doneLbl(i)}</span>`:''}
       </div>
     </div>
     <button class="mv-del" onclick="delMv('mv_pickup','${ds}','${i.id}');doPickupSearch()">✕</button>
@@ -1124,15 +1148,15 @@ function renderOff(){
   document.getElementById('staff-list').innerHTML=
     `<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px"><button class="nav-btn" onclick="chOffMon(-1)">‹</button><span style="font-size:14px;font-weight:600">${offY}년 ${offM+1}월 휴무</span><button class="nav-btn" onclick="chOffMon(1)">›</button></div>`+
     DB.staff.map(s=>{const ao=(DB.off[s.id]||[]).sort(),mo=ao.filter(d=>d.startsWith(mp)),col=RC[s.role]||'var(--text)';
-      return`<div class="staff-card"><div class="staff-hdr"><div style="display:flex;align-items:center;gap:5px"><div id="nw-${s.id}"><span class="staff-nm" style="color:${col}">${esc(s.name)}</span><button class="edit-btn" onclick="startEdit('${s.id}')">✏️</button></div><span class="staff-role">· ${s.role}</span></div><div style="display:flex;align-items:center;gap:5px"><span style="font-size:10px;background:var(--redbg);color:var(--red);padding:2px 7px;border-radius:8px">${mo.length}일</span><button class="btn btn-sm btn-danger" onclick="removeStaff('${s.id}')">삭제</button></div></div><div>${mo.map(d=>{const di=ao.indexOf(d);return`<span class="off-chip">${d}(${dow(d)})<button class="off-chip-del" onclick="removeOff('${s.id}',${di})">✕</button></span>`;}).join('')||`<span style="font-size:11px;color:var(--text3)">${offM+1}월 휴무 없음</span>`}</div><div class="add-off-row"><input type="date" id="od-${s.id}" value="${todayStr}" style="margin:0"><button class="btn btn-sm" onclick="addOff('${s.id}')">휴무 추가</button></div></div>`;
+      return`<div class="staff-card"><div class="staff-hdr"><div style="display:flex;align-items:center;gap:5px"><div id="nw-${s.id}"><span class="staff-nm" style="color:${col}">${esc(s.name)}</span>${isOwner()?`<button class="edit-btn" onclick="startEdit('${s.id}')">✏️</button>`:''}</div><span class="staff-role">· ${s.role}</span></div><div style="display:flex;align-items:center;gap:5px"><span style="font-size:10px;background:var(--redbg);color:var(--red);padding:2px 7px;border-radius:8px">${mo.length}일</span>${isOwner()?`<button class="btn btn-sm btn-danger" onclick="removeStaff('${s.id}')">삭제</button>`:''}</div></div><div>${mo.map(d=>{const di=ao.indexOf(d);return`<span class="off-chip">${d}(${dow(d)})<button class="off-chip-del" onclick="removeOff('${s.id}',${di})">✕</button></span>`;}).join('')||`<span style="font-size:11px;color:var(--text3)">${offM+1}월 휴무 없음</span>`}</div><div class="add-off-row"><input type="date" id="od-${s.id}" value="${todayStr}" style="margin:0"><button class="btn btn-sm" onclick="addOff('${s.id}')">휴무 추가</button></div></div>`;
     }).join('');
 }
-window.startEdit=function(sid){const s=DB.staff.find(x=>x.id===sid);if(!s)return;const w=document.getElementById('nw-'+sid);w.innerHTML=`<input class="nm-inp" id="ni-${sid}" value="${esc(s.name)}" maxlength="10" onkeydown="if(event.key==='Enter')saveName('${sid}');if(event.key==='Escape')renderOff()"><button class="edit-btn" onclick="saveName('${sid}')">✓</button><button class="edit-btn" onclick="renderOff()">✕</button>`;setTimeout(()=>{const i=document.getElementById('ni-'+sid);if(i){i.focus();i.select();}},40);};
-window.saveName=function(sid){const i=document.getElementById('ni-'+sid);if(!i)return;const v=i.value.trim();if(!v)return;const s=DB.staff.find(x=>x.id===sid);if(s)s.name=v;saveMain();renderOff();renderTasks();};
+window.startEdit=function(sid){if(!isOwner())return;const s=DB.staff.find(x=>x.id===sid);if(!s)return;const w=document.getElementById('nw-'+sid);w.innerHTML=`<input class="nm-inp" id="ni-${sid}" value="${esc(s.name)}" maxlength="10" onkeydown="if(event.key==='Enter')saveName('${sid}');if(event.key==='Escape')renderOff()"><button class="edit-btn" onclick="saveName('${sid}')">✓</button><button class="edit-btn" onclick="renderOff()">✕</button>`;setTimeout(()=>{const i=document.getElementById('ni-'+sid);if(i){i.focus();i.select();}},40);};
+window.saveName=function(sid){if(!isOwner())return;const i=document.getElementById('ni-'+sid);if(!i)return;const v=i.value.trim();if(!v)return;const s=DB.staff.find(x=>x.id===sid);if(s)s.name=v;saveMain();renderOff();renderTasks();};
 window.addOff=function(sid){const v=document.getElementById('od-'+sid).value;if(!v)return;if(!DB.off[sid])DB.off[sid]=[];if(!DB.off[sid].includes(v)){DB.off[sid].push(v);DB.off[sid].sort();}saveMain();renderOff();};
 window.removeOff=function(sid,di){if(!confirm('휴무를 삭제할까요?\n\n'+DB.off[sid][di]))return;DB.off[sid].splice(di,1);saveMain();renderOff();};
-window.addStaff=function(){const role=document.getElementById('new-role').value,name=document.getElementById('new-name').value.trim();if(!name)return;DB.staff.push({id:'s'+Date.now(),role,name});document.getElementById('new-name').value='';saveMain();renderOff();};
-window.removeStaff=function(id){if(!confirm('직원을 삭제하시겠습니까?'))return;DB.staff=DB.staff.filter(s=>s.id!==id);delete DB.off[id];saveMain();renderOff();};
+window.addStaff=function(){if(!isOwner())return;const role=document.getElementById('new-role').value,name=document.getElementById('new-name').value.trim();if(!name)return;DB.staff.push({id:'s'+Date.now(),role,name});document.getElementById('new-name').value='';saveMain();renderOff();};
+window.removeStaff=function(id){if(!isOwner())return;if(!confirm('직원을 삭제하시겠습니까?'))return;DB.staff=DB.staff.filter(s=>s.id!==id);delete DB.off[id];saveMain();renderOff();};
 
 /* ── INVENTORY ── */
 function sheetUrl(n){return`https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(n)}`;}
@@ -1179,10 +1203,84 @@ window.searchInv=function(){
   res.innerHTML=`<div style="font-size:11px;color:var(--text2);margin-bottom:8px">총 <b>${total}건</b></div>`+found.map(f=>`<div style="background:var(--bg);border:0.5px solid var(--border);border-radius:10px;padding:10px;margin-bottom:8px"><div style="font-size:11px;font-weight:500;background:var(--bg2);color:var(--text2);padding:2px 8px;border-radius:7px;display:inline-block;margin-bottom:7px">${f.label} · ${f.rows.length}건</div>${renderInvTable(f.headers,f.rows,q)}</div>`).join('');
 };
 
-window.addEventListener('online',()=>{showSync();saveMain();});
+window.addEventListener('online',()=>{if(started){showSync();saveMain();}});
 window.addEventListener('offline',setSyncErr);
-loadLocal();renderAll();
-onSnapshot(mainRef,onServer,()=>setSyncErr());
+/* ── 로그인 ── */
+let stopSnap=null;
+function listen(){
+  if(stopSnap)stopSnap();
+  stopSnap=onSnapshot(mainRef,onServer,e=>{setSyncErr();if(e&&e.code==='permission-denied')document.getElementById('sync-lbl').textContent='접근 권한 없음';setTimeout(()=>{if(auth.currentUser)listen();},15000);});
+}
+function wipeLocal(){['nf_sync','nf_main','nf_in'].forEach(k=>{try{localStorage.removeItem(k);}catch(e){}});}
+function showLogin(){document.getElementById('login').style.display='flex';document.getElementById('login-wait').style.display='none';document.getElementById('login-form').style.display='block';}
+onAuthStateChanged(auth,async u=>{
+  if(!u){
+    let was=started;try{was=was||localStorage.getItem('nf_in')==='1';}catch(e){}
+    if(was)wipeLocal();
+    if(started){location.reload();return;}
+    showLogin();return;
+  }
+  if(!ROLES[u.uid]){await signOut(auth);return;}
+  if(started)return;
+  started=true;ROLE=ROLES[u.uid];
+  try{localStorage.setItem('nf_in','1');}catch(e){}
+  document.body.classList.toggle('is-owner',isOwner());
+  document.getElementById('acct-btn').textContent=isOwner()?'점장':'직원';
+  document.getElementById('login').style.display='none';document.getElementById('login-pw').value='';
+  loadLocal();renderAll();listen();
+});
+const pwErr=c=>({'auth/network-request-failed':'인터넷 연결을 확인해주세요','auth/too-many-requests':'여러 번 틀려 잠시 막혔습니다. 몇 분 뒤 다시 시도해주세요','auth/operation-not-allowed':'Firebase에서 이메일/비밀번호 로그인이 꺼져 있습니다','auth/weak-password':'더 어려운 비밀번호를 사용해주세요'})[c];
+document.getElementById('login-show').onchange=e=>{document.getElementById('login-pw').type=e.target.checked?'text':'password';};
+document.getElementById('login-form').onsubmit=async e=>{
+  e.preventDefault();
+  const pw=document.getElementById('login-pw').value,err=document.getElementById('login-err'),btn=document.getElementById('login-btn');
+  if(!pw){err.textContent='비밀번호를 입력해주세요';return;}
+  err.textContent='';btn.disabled=true;btn.textContent='확인 중...';
+  let code='';
+  try{
+    await setPersistence(auth,document.getElementById('login-keep').checked?browserLocalPersistence:browserSessionPersistence);
+    for(const r of['staff','owner']){
+      try{await signInWithEmailAndPassword(auth,MAIL[r],pw);code='';break;}
+      catch(x){const c=x&&x.code||'auth/unknown';if(!code||pwErr(c))code=c;if(c==='auth/network-request-failed')break;}
+    }
+  }catch(x){code=x&&x.code||'auth/unknown';}
+  btn.disabled=false;btn.textContent='로그인';
+  if(code)err.textContent=pwErr(code)||'비밀번호가 맞지 않습니다';
+};
+window.openAcct=function(){
+  let w=document.getElementById('acct-modal');
+  if(!w){w=document.createElement('div');w.id='acct-modal';w.style.cssText='position:fixed;inset:0;z-index:9998;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center';w.onclick=e=>{if(e.target===w)closeAcct();};document.body.appendChild(w);}
+  const f=(id,l)=>`<label style="font-size:12px;color:var(--text2)">${l}<input type="password" id="${id}" autocomplete="off" style="font-size:16px;min-height:42px;margin:4px 0 8px"></label>`;
+  w.innerHTML=`<div style="background:var(--bg);color:var(--text);width:100%;max-width:520px;border-radius:16px 16px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom));max-height:90vh;overflow-y:auto"><div style="font-size:15px;font-weight:600;margin-bottom:12px">${isOwner()?'점장':'직원'} 로그인 중</div>${isOwner()?`<details style="border:0.5px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:10px"><summary style="font-size:13px;font-weight:600;cursor:pointer;min-height:26px">직원 비번 바꾸기</summary><div style="padding-top:10px">${f('sp-cur','지금 직원 비번')}${f('sp-new','새 직원 비번 (8자 이상)')}${f('sp-new2','새 직원 비번 한 번 더')}<div id="sp-msg" role="alert" style="font-size:12px;min-height:18px;margin-bottom:6px"></div><button type="button" class="btn btn-dark" id="sp-btn" style="width:100%;min-height:42px" onclick="changeStaffPw()">바꾸기</button></div></details>`:''}<button type="button" class="btn" style="width:100%;min-height:42px;margin-bottom:8px;color:var(--red)" onclick="logout()">로그아웃</button><button type="button" class="btn" style="width:100%;min-height:42px" onclick="closeAcct()">닫기</button></div>`;
+  w.style.display='flex';
+};
+window.closeAcct=function(){const w=document.getElementById('acct-modal');if(w){w.style.display='none';w.innerHTML='';}};
+window.logout=async function(){
+  const n=diff(BASE,DB).length;
+  if(!confirm(n?'아직 저장 안 된 변경 '+n+'건이 있습니다. 로그아웃하면 사라집니다.\n그래도 로그아웃할까요?':'로그아웃할까요?'))return;
+  await signOut(auth);
+};
+window.changeStaffPw=async function(){
+  if(!isOwner())return;
+  const v=id=>document.getElementById(id).value,m=document.getElementById('sp-msg'),btn=document.getElementById('sp-btn');
+  const say=(t,ok)=>{m.style.color=ok?'var(--green)':'var(--red)';m.textContent=t;};
+  const cur=v('sp-cur'),nw=v('sp-new');
+  if(!cur||!nw)return say('빈칸을 모두 입력해주세요');
+  if(nw.length<8)return say('새 비번은 8자 이상이어야 합니다');
+  if(nw!==v('sp-new2'))return say('새 비번 두 개가 서로 다릅니다');
+  if(nw===cur)return say('지금 비번과 다른 비번을 입력해주세요');
+  btn.disabled=true;say('바꾸는 중...',true);
+  try{
+    /* 점장 로그인을 유지한 채 직원 계정만 따로 열어서 변경 */
+    const a2=getAuth(getApps().find(x=>x.name==='pw')||initializeApp(FB,'pw'));
+    await setPersistence(a2,inMemoryPersistence);
+    const c=await signInWithEmailAndPassword(a2,MAIL.staff,cur);
+    await updatePassword(c.user,nw);await signOut(a2);
+    ['sp-cur','sp-new','sp-new2'].forEach(id=>{document.getElementById(id).value='';});
+    say('바꿨습니다. 직원 기기는 1시간 안에 로그아웃됩니다',true);
+  }catch(x){say(pwErr(x&&x.code)||(/credential|password/.test(x&&x.code||'')?'지금 직원 비번이 맞지 않습니다':'바꾸지 못했습니다. 잠시 뒤 다시 시도해주세요'));}
+  btn.disabled=false;
+};
 // 재고 탭 클릭 시 로드
 setTimeout(()=>{
   const invTab=document.querySelectorAll('.tab')[6];
