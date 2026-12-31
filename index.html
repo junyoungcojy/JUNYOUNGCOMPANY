@@ -163,13 +163,13 @@ input[type=checkbox]{-webkit-appearance:auto;appearance:auto;accent-color:#0f4fc
 /* 재고 */
 .wh{display:grid;grid-template-columns:repeat(6,1fr);background:#fff;border-top:1px solid var(--border);border-bottom:1px solid #dfe4ea}
 .wh button{background:none;border:0;text-align:center;padding:10px 0 11px;font-size:13px;color:var(--text3);cursor:pointer;min-width:0}.wh b{display:block;font-size:15px;font-weight:700;color:var(--text);margin-top:1px}.wh .on{background:var(--bluebg);box-shadow:inset 0 -3px var(--blue)}.wh .on b{color:var(--blue)}
-.inv-info{display:flex;justify-content:space-between;align-items:center;background:#fff;padding:4px 20px;font-size:13.5px;color:var(--text3)}
+.inv-info>.link:last-child:not(:first-child){flex:none}.inv-info{display:flex;justify-content:space-between;align-items:center;gap:10px;background:#fff;padding:4px 20px;font-size:13.5px;color:var(--text3)}
 .tbl{width:100%;border-collapse:collapse;background:#fff;table-layout:fixed}
 .tbl th{font-size:13px;font-weight:400;color:var(--text3);background:#f6f8fa;padding:8px 4px;text-align:right}
 .tbl td{padding:9px 4px;text-align:right;border-bottom:1px solid var(--border);font-size:16px;vertical-align:middle}
 .tbl th:first-child,.tbl td:first-child{text-align:left;padding-left:20px;width:40%}.tbl th:last-child,.tbl td:last-child{padding-right:20px;width:15%}
 .tbl td:first-child b{font-size:15px;display:block}.tbl td:first-child span{font-size:12.5px;color:var(--text3);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tbl .z{color:#a7b1c0}.tbl .t{font-weight:700;color:var(--blue)}.tbl .sel{background:#f5f9ff}
+.tbl .z{color:#a7b1c0}.tbl .neg{color:var(--red);font-weight:700}.tbl .t{font-weight:700;color:var(--blue)}.tbl .sel{background:#f5f9ff}
 .hl{background:#ffe9a8;border-radius:2px;color:inherit}
 body:not(.is-owner) [data-owner]{display:none!important}
 @media(prefers-reduced-motion:no-preference){.bar i{transition:width .3s}}
@@ -423,6 +423,7 @@ const filters={in:'전체',out:'전체',pickup:'전체'};
 
 let DB={staff:[],off:{},offreq:{},events:[],tasks:{},mv_in:{},mv_out:{},mv_pickup:{}};
 let INV={};
+let INVB=null; // 재고 기준: {at: 덮어쓴 시간, sig: 그때 시트 모양}
 
 function fmt(d){return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())}
 function p2(n){return String(n).padStart(2,'0')}
@@ -471,9 +472,9 @@ function applyOps(d,ops){
   d.events.sort((a,b)=>String(a.date).localeCompare(String(b.date)));
   return d;
 }
-function keepLocal(){try{localStorage.setItem('nf_sync',JSON.stringify({base:BASE,ops:diff(BASE,DB)}));}catch(e){}}
+function keepLocal(){try{localStorage.setItem('nf_sync',JSON.stringify({base:BASE,ops:diff(BASE,DB),invb:INVB}));}catch(e){}}
 function loadLocal(){
-  try{const p=JSON.parse(localStorage.getItem('nf_sync')||'null');if(p&&p.base){BASE=norm(p.base);DB=applyOps(clone(BASE),p.ops||[]);return;}}catch(e){}
+  try{const p=JSON.parse(localStorage.getItem('nf_sync')||'null');if(p&&p.base){INVB=p.invb||null;BASE=norm(p.base);DB=applyOps(clone(BASE),p.ops||[]);return;}}catch(e){}
   try{const d=JSON.parse(localStorage.getItem('nf_main')||'null');if(d){BASE=norm(d);DB=clone(BASE);return;}}catch(e){}
   BASE=norm({staff:defS()});DB=clone(BASE);
 }
@@ -498,7 +499,7 @@ async function saveMain(){
 function onServer(s){
   if(!s.exists()&&s.metadata.fromCache)return;
   const ops=diff(BASE,DB);
-  if(s.exists())BASE=norm(clone(s.data()));
+  if(s.exists()){BASE=norm(clone(s.data()));INVB=s.data().invBase||null;}
   else{BASE=norm();if(isOwner()&&!ops.some(o=>o.path[0]==='staff'))ops.push(...defS().map(x=>({op:'add',path:['staff'],item:x})));}
   DB=applyOps(clone(BASE),ops);
   keepLocal();showSync();
@@ -522,7 +523,7 @@ function toast(msg,undo){
 function defS(){return[{id:'s1',role:'점장',name:'점장'},{id:'s2',role:'시니어',name:'시니어'},{id:'s3',role:'주니어',name:'주니어'}];}
 function setSyncOk(){document.getElementById('sync-dot').className='sync-dot ok';document.getElementById('sync-lbl').textContent='실시간 연결됨';document.getElementById('offline-bar').classList.remove('show');}
 function setSyncErr(){document.getElementById('sync-dot').className='sync-dot err';document.getElementById('sync-dot').className='sync-dot err';document.getElementById('sync-lbl').textContent='오프라인';document.getElementById('offline-bar').classList.add('show');}
-function renderAll(){offBadge();renderTasks();['in','out','pickup'].forEach(t=>{if(document.getElementById('panel-'+t).classList.contains('active'))renderMv(t);});if(document.getElementById('panel-calendar').classList.contains('active'))renderCal();if(document.getElementById('panel-off').classList.contains('active'))renderOff();}
+function renderAll(){offBadge();renderTasks();['in','out','pickup'].forEach(t=>{if(document.getElementById('panel-'+t).classList.contains('active'))renderMv(t);});if(document.getElementById('panel-calendar').classList.contains('active'))renderCal();if(document.getElementById('panel-off').classList.contains('active'))renderOff();if(document.getElementById('panel-inventory').classList.contains('active'))renderInv();}
 
 const TTL={tasks:'현대백화점 충청점',in:'입출고',out:'입출고',pickup:'제품픽업',calendar:'할일 캘린더',off:'휴무 관리',inventory:'재고'};
 window.sw=function(id){
@@ -562,7 +563,7 @@ function updateDateNav(type){setNav(type);}
 /* ── 홈 ── */
 const inDone=i=>!!(i.checked||(i.store&&i.duedate&&i.indate));
 const outDone=i=>!!(i.chkDong&&(i.chkJeonsan||['자동','권고'].includes(i.type||'')));
-function listAll(key,ok){const r=[];Object.keys(DB[key]||{}).filter(d=>d<=todayStr).sort().reverse().forEach(ds=>(DB[key][ds]||[]).forEach(i=>{if(ok(i,ds))r.push({i,ds});}));return r;}
+function listAll(key,ok){const r=[];Object.keys(DB[key]||{}).filter(d=>d<=todayStr).sort().reverse().forEach(ds=>(DB[key][ds]||[]).forEach(i=>{if(!i.hid&&ok(i,ds))r.push({i,ds});}));return r;}
 const doneDay=(i,ds)=>i.doneTs?fmt(new Date(i.doneTs)):ds;
 function lateLbl(ds){const n=Math.round((new Date(todayStr+'T00:00:00')-new Date(ds+'T00:00:00'))/864e5);return n<=0?'':n===1?'어제 등록':n+'일 전 등록';}
 function pRow(i,ds,o){
@@ -575,7 +576,7 @@ function renderHome(){
   const d3=fmt(new Date(new Date(todayStr+'T00:00:00').getTime()-3*864e5));
   const ins=listAll('mv_in',i=>!inDone(i)),outs=listAll('mv_out',(i,ds)=>ds>=d3&&!outDone(i)),mv=ins.length+outs.length;
   document.getElementById('home-bal').innerHTML=`<div class="bal-l">오늘 남은 픽업</div><button class="bal-n" onclick="goPick('left')">${left.length}<small>건</small></button><div class="bar"><i style="width:${done+left.length?Math.round(done/(done+left.length)*100):0}%"></i></div><div class="tri"><button onclick="goPick('done')">오늘 완료<b>${done}건</b></button><button onclick="goPick('left')">지난 미완료<b>${past}건</b></button><button onclick="sw('${ins.length||!outs.length?'in':'out'}')">입출고 대기<b>${mv}건</b></button></div>`;
-  let h=`<div class="sec"><div class="sec-h"><h2>남은 픽업</h2>${left.length?`<button class="link" onclick="goPick('left')">전체 보기</button>`:''}</div>${left.length?left.slice(0,5).map(x=>pRow(x.i,x.ds,{check:true})).join(''):'<div class="empty">남은 픽업이 없습니다</div>'}</div>`;
+  let h=(isOwner()&&invChanged()?`<div class="sec"><div class="sec-h" style="margin-bottom:10px"><h2 style="color:var(--red)">재고 시트가 바뀌었습니다</h2><button class="link" style="color:var(--blue)" onclick="sw('inventory')">확인하기</button></div></div>`:'')+`<div class="sec"><div class="sec-h"><h2>남은 픽업</h2>${left.length?`<button class="link" onclick="goPick('left')">전체 보기</button>`:''}</div>${left.length?left.slice(0,5).map(x=>pRow(x.i,x.ds,{check:true})).join(''):'<div class="empty">남은 픽업이 없습니다</div>'}</div>`;
   if(mv)h+=`<div class="sec"><div class="sec-h"><h2>입출고 대기</h2></div>${[...ins.map(x=>['in','입고',x]),...outs.map(x=>['out','출고',x])].slice(0,5).map(([k,l,{i,ds}])=>`<div class="pr"><button class="prb" onclick="goMv('${k}','${ds}')"><span class="m"><b>${esc(i.pno)}</b><span class="s">${[i.size,i.type].filter(Boolean).map(esc).join(' &nbsp;')} &nbsp;<span class="late">${lateLbl(ds)}</span></span></span><span class="e"><b>${i.qty?esc(i.qty)+'개':'-'}</b><span class="s">${l}</span></span></button></div>`).join('')}${mv>5?`<div class="empty">외 ${mv-5}건</div>`:''}</div>`;
   const off=DB.staff.filter(s=>(DB.off[s.id]||[]).includes(todayStr)).map(s=>s.name),rq=offReqs().length;
   h+=`<div class="sec"><div class="sec-h"><h2>오늘 휴무</h2>${rq?`<button class="link" style="color:var(--red)" onclick="sw('off')">승인 대기 ${rq}건</button>`:''}</div><div class="people">${off.length?esc(off.join(', ')):'전원 근무'}</div></div>`;
@@ -601,6 +602,7 @@ function renderTasks(){
     html+=mkTaskSection('staff',s.role+' '+s.name,ds,DB.tasks[ds].staff[s.id],prev,s.id);
   });
   document.getElementById('task-sections').innerHTML=html;
+  if(document.getElementById('panel-inventory').classList.contains('active'))renderInv();
 }
 
 function mkTaskSection(type,label,ds,items,prev,sid){
@@ -761,11 +763,20 @@ window.addMv=function(type){
 };
 window.checkMv=function(key,ds,id){
   const items=getMvItems(key,ds);const i=items.find(x=>x.id===id);if(!i)return;
-  i.checked=!i.checked;
-  if(i.checked){const n=new Date();i.checkedAt=p2(n.getHours())+':'+p2(n.getMinutes());i.doneTs=n.getTime();}else{i.checkedAt=null;i.doneTs=null;}
-  saveMain();
-  const type=key.replace('mv_','');renderMv(type);renderTasks();
-  if(i.checked&&key==='mv_pickup')toast(i.pno+' 완료됨',()=>{const x=getMvItems(key,ds).find(v=>v.id===id);if(x&&x.checked)checkMv(key,ds,id);});
+  const pick=key==='mv_pickup',type=key.replace('mv_',''),was=pick?cutFrom(i,ds):'';
+  if(!i.checked){
+    let ts=Date.now();
+    if(pick&&INVB){
+      if(i.prevTs&&i.prevTs<=INVB.at&&!confirm('재고를 새로 덮어쓰기 전에 한 번 완료했던 픽업입니다.\n그 재고에는 이미 빠져 있을 수 있습니다.\n\n확인: 재고에서 이번에 뺌\n취소: 재고는 그대로 두고 완료만 함'))ts=i.prevTs;
+      else if(i.loc&&SHEETS.some(x=>x.label===i.loc)&&invReady()&&invKeys().has(nk(i.pno)+'|'+nk(i.size))&&!stockOk(i.pno,i.size,i.loc,pq(i),'완료'))return;
+    }
+    const n=new Date(ts);i.checked=true;i.checkedAt=p2(n.getHours())+':'+p2(n.getMinutes());i.doneTs=ts;if(i.prevTs)i.prevTs=null;
+  }else{if(pick)i.prevTs=doneMs(i,ds);i.checked=false;i.checkedAt=null;i.doneTs=null;}
+  saveMain();renderMv(type);renderTasks();
+  if(pick&&i.checked){
+    const l=cutFrom(i,ds);
+    toast(i.pno+' 완료됨'+(l?' ('+l+' 재고 -'+pq(i)+')':INVB&&i.doneTs>INVB.at&&invReady()?' (재고에서 빼지 않음)':''),()=>{const x=getMvItems(key,ds).find(v=>v.id===id);if(x&&x.checked)checkMv(key,ds,id);});
+  }else if(was)toast(i.pno+' 완료 취소 ('+was+' 재고 +'+pq(i)+')',()=>{const x=getMvItems(key,ds).find(v=>v.id===id);if(x&&!x.checked)checkMv(key,ds,id);});
 };
 window.updateInDate=function(ds,id){
   const items=getMvItems('mv_in',ds);
@@ -888,15 +899,87 @@ function invReady(){return SHEETS.every(x=>INV[x.name]&&!INV[x.name].error);}
 function ensureInv(maxAge){
   if(invBusy)return invBusy;
   if(invReady()&&Date.now()-invAt<maxAge)return Promise.resolve();
-  return invBusy=loadAllSheets().then(ok=>{invFail=!ok;invAt=ok?Date.now():invAt-1;}).finally(()=>{invBusy=null;});
+  return invBusy=loadAllSheets().then(ok=>{invFail=!ok;invAt=ok?Date.now():invAt-1;}).finally(()=>{invBusy=null;if(started&&document.getElementById('panel-tasks').classList.contains('active'))renderHome();});
 }
 function cols(inv){const h=inv.headers||[],f=(n,d)=>{const i=h.findIndex(x=>String(x).includes(n));return i<0?d:i;};return{p:f('품번',0),c:f('컬러',1),s:f('사이즈',2),q:f('수량',3)};}
+/* ── 재고 차감 ──
+   시트 숫자는 건드리지 않는다. 보이는 재고 = 시트 재고 - 기준 시간 뒤에 완료한 픽업 */
+const doneMs=(i,ds)=>i.doneTs||new Date(ds+'T'+(i.checkedAt||'00:00')+':00').getTime();
+const pq=i=>Math.max(1,parseInt(i.qty)||1);
+let KEYS=new Set(),keysAt=-1;
+function invKeys(){
+  if(keysAt!==invAt){KEYS=new Set();SHEETS.forEach(sh=>{const inv=INV[sh.name];if(!inv||inv.error)return;const k=cols(inv);inv.rows.forEach(r=>KEYS.add(nk(r[k.p])+'|'+nk(r[k.s])));});keysAt=invAt;}
+  return KEYS;
+}
+/* 이 픽업이 재고에서 빠져 있으면 창고 이름, 아니면 '' */
+function cutFrom(i,ds,at){
+  at=at||(INVB&&INVB.at);
+  if(!at||!i.checked||doneMs(i,ds)<=at||!SHEETS.some(x=>x.label===i.loc)||!invKeys().has(nk(i.pno)+'|'+nk(i.size)))return'';
+  return i.loc;
+}
+function deduct(at){
+  at=at||(INVB&&INVB.at);const map=new Map(),rows=[];
+  if(at&&invReady())Object.entries(DB.mv_pickup).forEach(([ds,arr])=>(arr||[]).forEach(i=>{
+    if(!i.checked||doneMs(i,ds)<=at)return;
+    const l=cutFrom(i,ds,at);rows.push({i,ds,ok:!!l});
+    if(l){const k=nk(i.pno)+'|'+nk(i.size)+'|'+l;map.set(k,(map.get(k)||0)+pq(i));}
+  }));
+  rows.sort((a,b)=>doneMs(b.i,b.ds)-doneMs(a.i,a.ds));
+  return{map,rows};
+}
+function invSig(){
+  if(!invReady())return'';
+  let h=5381,n=0;
+  SHEETS.forEach(sh=>INV[sh.name].rows.forEach(r=>{const t=r.slice(0,4).join('\t');n++;for(let i=0;i<t.length;i++)h=(h*33^t.charCodeAt(i))>>>0;}));
+  return n+':'+h;
+}
+const invChanged=()=>!!(INVB&&INVB.sig&&invReady()&&invSig()!==INVB.sig);
+async function saveBase(b){
+  try{
+    await runTransaction(db,async tx=>{const s=await tx.get(mainRef);if(!s.exists())throw new Error('no doc');tx.set(mainRef,{...s.data(),invBase:b});});
+    INVB=b;keepLocal();return true;
+  }catch(e){console.error(e);alert('저장하지 못했습니다. 인터넷 연결을 확인하고 다시 시도해주세요');return false;}
+}
+const tsLbl=t=>{const d=new Date(t);return(d.getMonth()+1)+'/'+d.getDate()+' '+p2(d.getHours())+':'+p2(d.getMinutes());};
+const tsVal=t=>{const d=new Date(t);return fmt(d)+'T'+p2(d.getHours())+':'+p2(d.getMinutes());};
+function invSheet(html){
+  let w=document.getElementById('inv-modal');
+  if(!w){w=document.createElement('div');w.id='inv-modal';w.className='sheet';w.onclick=e=>{if(e.target===w)closeSheet('inv-modal');};document.body.appendChild(w);}
+  w.innerHTML=`<div class="sheet-in" role="dialog">${html}</div>`;openSheet('inv-modal');
+}
+window.openBase=async function(){
+  if(!isOwner())return;
+  await ensureInv(60000);if(!invReady()){alert('재고를 불러온 뒤 다시 시도해주세요');return;}
+  invSheet(`<div class="sheet-h"><h2>재고 새로 덮어씀</h2><button class="sheet-x" onclick="closeSheet('inv-modal')">닫기</button></div><div style="font-size:15px;line-height:1.6;color:var(--text2);margin-bottom:12px">지금 시트에 있는 재고를 <b style="color:var(--text)">전산에서 내려받은 시간</b>을 넣어주세요. 그 뒤에 완료한 픽업만 재고에서 뺍니다.</div><input type="datetime-local" id="base-at" value="${tsVal(Date.now())}" max="${tsVal(Date.now())}" oninput="baseInfo()"><div id="base-info" style="font-size:15px;min-height:44px;margin:10px 0;color:var(--text2);line-height:1.5"></div><button class="btn btn-dark" id="base-btn" style="width:100%;min-height:52px;font-size:17px" onclick="saveBaseAt()">저장</button>`);
+  baseInfo();
+};
+window.baseInfo=function(){
+  const t=new Date(document.getElementById('base-at').value).getTime(),el=document.getElementById('base-info');
+  if(!t){el.textContent='날짜와 시간을 넣어주세요';return;}
+  const r=deduct(t).rows,n=r.filter(x=>x.ok).length;el.textContent=`이 시간 뒤에 완료한 픽업 ${n}건을 재고에서 뺍니다.`+(r.length>n?` 시트에서 찾지 못한 ${r.length-n}건은 빼지 않습니다.`:'');
+};
+window.saveBaseAt=async function(){
+  const t=new Date(document.getElementById('base-at').value).getTime();
+  if(!t){alert('날짜와 시간을 넣어주세요');return;}
+  if(t>Date.now()+60000){alert('지금보다 뒤의 시간은 넣을 수 없습니다');return;}
+  const b=document.getElementById('base-btn');b.disabled=true;
+  if(await saveBase({at:t,sig:invSig()})){closeSheet('inv-modal');renderAll();}else b.disabled=false;
+};
+window.keepBase=async function(){
+  if(!isOwner()||!INVB||!confirm('시트 숫자 일부만 직접 고치셨나요?\n\n기준 시간은 그대로 두고, 고친 숫자에서 계속 픽업을 뺍니다.'))return;
+  if(await saveBase({at:INVB.at,sig:invSig()}))renderAll();
+};
+window.openCuts=function(){
+  const r=deduct().rows,yes=r.filter(x=>x.ok),no=r.filter(x=>!x.ok),line=x=>`<div class="pr"><div class="prb" style="cursor:default"><span class="m"><b>${esc(x.i.pno)}</b><span class="s">${esc(x.i.size)} &nbsp;완료 ${tsLbl(doneMs(x.i,x.ds))}${x.i.hid?' &nbsp;목록에서 지움':''}</span></span><span class="e"><b>${x.ok?'-'+pq(x.i):pq(x.i)}개</b><span class="s">${esc(x.i.loc||'창고 없음')}</span></span></div></div>`;
+  invSheet(`<div class="sheet-h"><h2>재고에서 뺀 픽업</h2><button class="sheet-x" onclick="closeSheet('inv-modal')">닫기</button></div><div style="font-size:15px;color:var(--text2);margin-bottom:6px">${tsLbl(INVB.at)} 뒤 완료 ${yes.length}건, 모두 ${yes.reduce((a,x)=>a+pq(x.i),0)}개</div>${yes.map(line).join('')||'<div class="empty">아직 없습니다</div>'}${no.length?`<div style="font-size:15px;font-weight:700;margin:18px 0 2px">빼지 못한 픽업 ${no.length}건</div><div style="font-size:14px;color:var(--text3);margin-bottom:6px">창고가 기타이거나, 품번·사이즈가 시트와 다릅니다. 직접 확인해주세요.</div>${no.map(line).join('')}`:''}`);
+};
 /* 품번+사이즈의 창고별 수량. 어느 창고에도 없으면 null */
 function stockOf(pno,size){
   if(!invReady()||!nk(pno))return null;
   const out={};let hit=false;
   SHEETS.forEach(sh=>{const inv=INV[sh.name],k=cols(inv);out[sh.label]=0;
     inv.rows.forEach(r=>{if(nk(r[k.p])===nk(pno)&&nk(r[k.s])===nk(size)){hit=true;out[sh.label]+=parseInt(r[k.q])||0;}});});
+  if(hit){const m=deduct().map;Object.keys(out).forEach(l=>{out[l]-=m.get(nk(pno)+'|'+nk(size)+'|'+l)||0;});}
   return hit?out:null;
 }
 function stockOk(pno,size,loc,qty,verb){
@@ -904,7 +987,7 @@ function stockOk(pno,size,loc,qty,verb){
   const st=stockOf(pno,size);
   if(!st)return confirm('재고 시트에서 '+pno+(size?' / '+size:'')+' 을(를) 찾지 못했습니다.\n그래도 '+verb+'할까요?');
   if(st[loc]>=qty)return true;
-  return confirm((st[loc]>0?loc+' 재고는 '+st[loc]+'개입니다. ('+qty+'개 필요)':loc+'에는 재고가 없습니다.')+'\n시트 기준입니다. 그래도 '+verb+'할까요?');
+  return confirm((st[loc]>0?loc+' 재고는 '+st[loc]+'개입니다. ('+qty+'개 필요)':loc+'에는 재고가 없습니다.')+'\n그래도 '+verb+'할까요?');
 }
 function pickNow(){const v=id=>document.getElementById(id).value.trim();return{pno:v('pickup-pno'),size:v('pickup-size'),qty:Math.max(1,parseInt(v('pickup-qty'))||1),loc:v('pickup-loc')};}
 window.pickEdited=function(){pickColor='';};
@@ -923,6 +1006,7 @@ window.findStock=async function(){
     inv.rows.forEach(r=>{if(!nk(r[k.p]).includes(q))return;const key=nk(r[k.p])+'|'+nk(r[k.s]);
       if(!m.has(key))m.set(key,{pno:r[k.p],size:r[k.s]||'',color:r[k.c]||'',st:{}});
       const o=m.get(key);o.st[sh.label]=(o.st[sh.label]||0)+(parseInt(r[k.q])||0);});});
+  {const c=deduct().map;m.forEach((o,k)=>Object.keys(o.st).concat(SHEETS.map(x=>x.label).filter(l=>!(l in o.st)&&c.has(k+'|'+l))).forEach(l=>{o.st[l]=(o.st[l]||0)-(c.get(k+'|'+l)||0);}));}
   FOUND=[...m.values()].sort((a,b)=>a.pno.localeCompare(b.pno)||a.size.localeCompare(b.size,'ko',{numeric:true}));
   let html=bad.length?`<div class="stk-msg" style="color:var(--red)">${bad.join(', ')} 재고를 불러오지 못했습니다. 다시 시도해주세요.</div>`:'';
   if(!FOUND.length)html+=`<div class="stk-msg">"${esc(q)}" 재고 없음 — 직접 입력해서 등록할 수 있습니다</div>`;
@@ -950,7 +1034,15 @@ window.openLoc=async function(ds,id){
   openSheet('loc-modal');draw(invReady()?'':'수량 불러오는 중...');
   await ensureInv(60000);if(locEdit&&locEdit.id===id)draw(invReady()?'':'재고를 불러오지 못했습니다');
 };
-window.delPick=function(){if(!locEdit)return;const{ds,id}=locEdit;delMv('mv_pickup',ds,id);if(!getMvItems('mv_pickup',ds).some(x=>x.id===id))closeLoc();};
+window.delCut=function(back){
+  if(!locEdit)return;const{ds,id}=locEdit,a=getMvItems('mv_pickup',ds),n=a.findIndex(x=>x.id===id);
+  if(n>-1){if(back)a.splice(n,1);else a[n].hid=true;saveMain();}
+  closeLoc();renderPickup();renderTasks();
+};
+window.delPick=function(){if(!locEdit)return;const{ds,id}=locEdit;
+  const it=getMvItems('mv_pickup',ds).find(x=>x.id===id),l=it&&cutFrom(it,ds);
+  if(l){document.getElementById('loc-modal').innerHTML=`<div class="sheet-in" role="dialog" aria-label="픽업 삭제"><div class="sheet-h"><h2>${esc(it.pno)} 삭제</h2><button class="sheet-x" onclick="closeLoc()">닫기</button></div><div style="font-size:15px;line-height:1.6;color:var(--text2);margin-bottom:14px">완료한 픽업이라 ${l} 재고에서 ${pq(it)}개가 빠져 있습니다. 어떻게 지울까요?</div><button class="btn" style="width:100%;min-height:62px;margin-bottom:8px;white-space:normal" onclick="delCut(true)"><b>취소된 픽업</b><br>지우고 재고 ${pq(it)}개 되돌리기</button><button class="btn" style="width:100%;min-height:62px;margin-bottom:8px;white-space:normal" onclick="delCut(false)"><b>이미 나간 제품</b><br>목록에서만 지우고 재고는 그대로</button></div>`;return;}
+delMv('mv_pickup',ds,id);if(!getMvItems('mv_pickup',ds).some(x=>x.id===id))closeLoc();};
 window.donePick=function(){if(!locEdit)return;const{ds,id}=locEdit;closeLoc();checkMv('mv_pickup',ds,id);};
 window.closeLoc=function(){locEdit=null;if(document.getElementById('loc-modal'))closeSheet('loc-modal');};
 window.saveLoc=function(i){
@@ -968,7 +1060,7 @@ window.setPickView=function(v){pickView=v;renderPickup();};
 function renderPickup(){
   updateDateNav('pickup');
   renderFilterRow('pickup',PICKUP_TYPES);
-  const ds=fmt(dates.pickup),f=filters.pickup,ok=i=>f==='전체'||i.type===f;
+  const ds=fmt(dates.pickup),f=filters.pickup,ok=i=>!i.hid&&(f==='전체'||i.type===f);
   const cur=getMvItems('mv_pickup',ds).filter(ok);
   // 지난 미완료: 완료할 때까지 날짜 제한 없이 표시
   const d3=fmt(new Date(new Date(ds+'T00:00:00').getTime()-3*86400000));
@@ -1017,7 +1109,7 @@ window.doPickupSearch=function(){
   const found=[];
   const allDates=Object.keys(DB.mv_pickup||{}).sort().reverse();
   allDates.forEach(ds=>{
-    const matched=(DB.mv_pickup[ds]||[]).filter(match);
+    const matched=(DB.mv_pickup[ds]||[]).filter(i=>!i.hid&&match(i));
     if(matched.length)found.push({ds,items:matched});
   });
   const total=found.reduce((a,f)=>a+f.items.length,0),all=found.flatMap(f=>f.items.map(i=>({i,ds:f.ds})));
@@ -1162,15 +1254,20 @@ function renderInv(){
   const pan=document.getElementById('inv-panel');
   if(!SHEETS.some(x=>INV[x.name])||invBusy&&!MERGED.length){document.getElementById('inv-tabs').innerHTML='';pan.innerHTML='<div class="sec"><div class="empty">재고 불러오는 중...</div></div>';return;}
   const ws=nk(invQ).split(/\s+/).filter(Boolean),bad=SHEETS.filter(x=>!INV[x.name]||INV[x.name].error).map(x=>x.label);
-  const hit=merged().filter(o=>{const t=nk(o.p+' '+o.c+' '+o.s);return ws.every(w=>t.includes(w));});
+  const cut=new Map(deduct().map),all=merged().map(o=>{
+    let r=o;SHEETS.forEach(x=>{const k=nk(o.p)+'|'+nk(o.s)+'|'+x.label,n=cut.get(k);if(!n)return;cut.delete(k);if(r===o)r={...o,q:{...o.q}};r.q[x.label]=(r.q[x.label]||0)-n;r.t-=n;});return r;});
+  const hit=all.filter(o=>{const t=nk(o.p+' '+o.c+' '+o.s);return ws.every(w=>t.includes(w));});
   const sum=l=>hit.reduce((a,o)=>a+(l?o.q[l]||0:o.t),0);
   document.getElementById('inv-tabs').innerHTML=[['','전체'],...SHEETS.map(x=>[x.label,SHORT[x.label]])].map(([l,n])=>`<button class="${invLoc===l?'on':''}" aria-label="${l||'전체'}" onclick="setInvLoc('${l}')">${n}<b>${bad.includes(l)?'-':sum(l).toLocaleString()}</b></button>`).join('');
   const rows=(invLoc?hit.filter(o=>o.q[invLoc]>0):hit);
   if(ws.length)rows.sort((a,b)=>a.p.localeCompare(b.p)||a.s.localeCompare(b.s,'ko',{numeric:true}));
   const q=ws[0]||'',t=v=>q?hlPick(v,q):esc(v);
   const at=(INV[SHEETS[0].name]||{}).loadedAt||'';
-  pan.innerHTML=(invFail&&!bad.length?`<div class="inv-info" style="color:var(--red)">새로 불러오지 못해 전에 받은 재고를 보여줍니다</div>`:'')+(bad.length?`<div class="inv-info" style="color:var(--red)">${bad.join(', ')} 재고를 불러오지 못했습니다</div>`:'')+`<div class="inv-info"><span>${rows.length.toLocaleString()}종 &nbsp;${at?at.split(' ').pop()+' 기준':''}</span><button class="link" style="color:var(--blue)" onclick="reloadInv()">새로고침</button></div>`+
-   (rows.length?`<table class="tbl"><thead><tr><th>품번</th>${SHEETS.map(x=>`<th class="${x.label===invLoc?'sel':''}">${SHORT[x.label]}</th>`).join('')}<th>합계</th></tr></thead><tbody>${rows.slice(0,invMax).map(o=>`<tr><td><b>${t(o.p)}</b><span>${esc(o.c.split('(')[0])} ${t(o.s)}</span></td>${SHEETS.map(x=>{const n=o.q[x.label]||0;return`<td class="${n===0?'z':''} ${x.label===invLoc?'sel':''}">${bad.includes(x.label)?'-':n}</td>`;}).join('')}<td class="t">${o.t}</td></tr>`).join('')}</tbody></table>${rows.length>invMax?`<div class="card"><button class="btn" style="width:100%" onclick="moreInv()">더 보기 (${invMax} / ${rows.length.toLocaleString()})</button></div>`:''}`:`<div class="sec"><div class="empty">${invQ?`"${esc(invQ)}" 재고가 없습니다`:'재고가 없습니다'}</div></div>`);
+  const cr=INVB?deduct().rows:[],no=cr.filter(x=>!x.ok).length;
+  const base=bad.length?'':INVB?`<div class="inv-info"><button class="link" style="padding:0;text-align:left" onclick="openCuts()">${tsLbl(INVB.at)} 뒤 픽업 <b style="color:var(--blue)">${cr.length-no}건</b> 뺌${no?`, <span style="color:var(--red)">${no}건 확인 필요</span>`:''}</button>${isOwner()&&!invChanged()?'<button class="link" style="color:var(--blue)" onclick="openBase()">재고 새로 덮어씀</button>':''}</div>`:isOwner()?'<div class="card"><div style="font-size:15px;line-height:1.5;margin-bottom:10px">재고를 언제 덮어썼는지 넣으면, 그 뒤에 완료한 픽업이 재고에서 자동으로 빠집니다.</div><button class="btn btn-dark" style="width:100%" onclick="openBase()">재고 차감 시작</button></div>':'';
+  const chg=!invChanged()?'':isOwner()?'<div class="card"><div style="font-size:16px;font-weight:700;color:var(--red);margin-bottom:4px">재고 시트가 바뀌었습니다</div><div style="font-size:15px;line-height:1.5;color:var(--text2);margin-bottom:10px">확인하기 전까지는 재고가 실제보다 적게 보일 수 있습니다.</div><div style="display:flex;gap:8px"><button class="btn btn-dark" style="flex:1" onclick="openBase()">새로 덮어씀</button><button class="btn" style="flex:1" onclick="keepBase()">일부만 고침</button></div></div>':'<div class="inv-info" style="color:var(--red);padding-top:8px;padding-bottom:8px">재고 시트가 바뀌어 점장 확인을 기다리고 있습니다</div>';
+  pan.innerHTML=chg+(invFail&&!bad.length?`<div class="inv-info" style="color:var(--red)">새로 불러오지 못해 전에 받은 재고를 보여줍니다</div>`:'')+(bad.length?`<div class="inv-info" style="color:var(--red)">${bad.join(', ')} 재고를 불러오지 못했습니다</div>`:'')+`<div class="inv-info"><span>${rows.length.toLocaleString()}종 &nbsp;${at?at.split(' ').pop()+' 기준':''}</span><button class="link" style="color:var(--blue)" onclick="reloadInv()">새로고침</button></div>`+base+
+   (rows.length?`<table class="tbl"><thead><tr><th>품번</th>${SHEETS.map(x=>`<th class="${x.label===invLoc?'sel':''}">${SHORT[x.label]}</th>`).join('')}<th>합계</th></tr></thead><tbody>${rows.slice(0,invMax).map(o=>`<tr><td><b>${t(o.p)}</b><span>${esc(o.c.split('(')[0])} ${t(o.s)}</span></td>${SHEETS.map(x=>{const n=o.q[x.label]||0;return`<td class="${n===0?'z':''} ${n<0?'neg':''} ${x.label===invLoc?'sel':''}">${bad.includes(x.label)?'-':n}</td>`;}).join('')}<td class="t">${o.t}</td></tr>`).join('')}</tbody></table>${rows.length>invMax?`<div class="card"><button class="btn" style="width:100%" onclick="moreInv()">더 보기 (${invMax} / ${rows.length.toLocaleString()})</button></div>`:''}`:`<div class="sec"><div class="empty">${invQ?`"${esc(invQ)}" 재고가 없습니다`:'재고가 없습니다'}</div></div>`);
 }
 window.setInvLoc=function(l){invLoc=invLoc===l?'':l;invMax=100;renderInv();};
 window.moreInv=function(){invMax+=300;renderInv();};
