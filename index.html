@@ -416,7 +416,7 @@ const FB={apiKey:"AIzaSyBgdV3uZDrQiibjy5Ixn2iA_pPOwg6CxgA",authDomain:"northface
 const app=initializeApp(FB);
 const db=getFirestore(app),auth=getAuth(app);
 /* 계정 구분용 번호(비밀번호 아님). 실제 권한은 Firebase 규칙이 서버에서 확인 */
-const ROLES={'gOzgWU7N00TvDM0PTyKYmG5ikGh2':'owner','IZJ5z0a61bWF16R3SQZmhizYvls2':'staff'};
+const ROLES={'IZJ5z0a61bWF16R3SQZmhizYvls2':'owner','gOzgWU7N00TvDM0PTyKYmG5ikGh2':'staff'};
 const MAIL={staff:'staff@northface-chungjung.firebaseapp.com',owner:'owner@northface-chungjung.firebaseapp.com'};
 let ROLE='',started=false;
 const isOwner=()=>ROLE==='owner';
