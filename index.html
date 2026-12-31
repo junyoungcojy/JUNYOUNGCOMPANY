@@ -270,8 +270,8 @@ body:not(.is-owner) [data-owner]{display:none!important}
   <!-- 제품픽업 -->
   <div id="panel-pickup" class="panel">
     <div class="srch">
-      <input type="search" id="pickup-search" placeholder="지난 픽업까지 검색" onkeydown="if(event.key==='Enter')doPickupSearch()">
-      <button class="btn" onclick="doPickupSearch()">검색</button>
+      <input type="search" id="pickup-search" placeholder="지난 픽업까지 검색" onkeydown="if(event.key==='Enter')newPickupSearch()">
+      <button class="btn" onclick="newPickupSearch()">검색</button>
       <button class="btn" id="pickup-clear" style="display:none" onclick="clearPickupSearch()">닫기</button>
     </div>
     <div id="pickup-search-result"></div>
@@ -401,7 +401,8 @@ const MAIL={staff:'staff@northface-chungjung.firebaseapp.com',owner:'owner@north
 let ROLE='',started=false;
 const isOwner=()=>ROLE==='owner';
 
-const SHEET_ID='1SbfcYYbLYh9NlkhDQL6GHqgceYtbojufJ954Q5u1pzM';
+/* 로그인한 사람에게만 재고와 지난 픽업을 보내주는 주소 */
+const API='https://script.google.com/macros/s/AKfycbzfMrx3_xYj4G6_EUnGBCH9iK0L1tCY0Fu5EK7fQpBhkuXBaqZNQJ9nz0UvHpCjLjQ96Q/exec';
 const SHEETS=[{name:'매장재고',label:'매장'},{name:'지2창고',label:'지하2층'},{name:'지3창고',label:'지하3층'},{name:'지4창고',label:'지하4층'},{name:'외부창고',label:'외부창고'}];
 const RC={점장:'#1565c0',시니어:'#6a1b9a',주니어:'#2e7d32',파트:'#e65100'};
 const EC={store:'#c62828',task:'#1565c0',meet:'#7b1fa2',stock:'#2e7d32',clean:'#e65100',etc:'#5d4037'};
@@ -881,13 +882,13 @@ function mvOutRow(i,ds,carry){
 
 /* ── 제품픽업: 재고 찾기 · 창고 선택 ── */
 const LOCS=[...SHEETS.map(x=>x.label),'기타'];
-let pickColor='',FOUND=[],invAt=0,invBusy=null;
+let pickColor='',FOUND=[],invAt=0,invBusy=null,invFail=false;
 const nk=v=>String(v||'').trim().toUpperCase();
 function invReady(){return SHEETS.every(x=>INV[x.name]&&!INV[x.name].error);}
 function ensureInv(maxAge){
   if(invBusy)return invBusy;
   if(invReady()&&Date.now()-invAt<maxAge)return Promise.resolve();
-  return invBusy=loadAllSheets().then(()=>{invAt=Date.now();}).finally(()=>{invBusy=null;});
+  return invBusy=loadAllSheets().then(ok=>{invFail=!ok;invAt=ok?Date.now():invAt-1;}).finally(()=>{invBusy=null;});
 }
 function cols(inv){const h=inv.headers||[],f=(n,d)=>{const i=h.findIndex(x=>String(x).includes(n));return i<0?d:i;};return{p:f('품번',0),c:f('컬러',1),s:f('사이즈',2),q:f('수량',3)};}
 /* 품번+사이즈의 창고별 수량. 어느 창고에도 없으면 null */
@@ -990,6 +991,21 @@ function renderPickup(){
   if(document.getElementById('panel-pickup').classList.contains('searching'))doPickupSearch();
 }
 function hlPick(text,sq){if(!sq)return esc(text);return esc(text).replace(new RegExp('('+sq.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')','gi'),'<mark class="hl">$1</mark>');}
+const archQ=new Map();
+function archRows(q){
+  const r=archQ.get(q);
+  if(!r||r==='wait')return'<div class="empty">시트에서 지난 기록 찾는 중...</div>';
+  if(r==='fail')return'<div class="empty">시트 기록을 불러오지 못했습니다 <button class="link" style="color:var(--blue)" onclick="retryArch()">다시 시도</button></div>';
+  if(!r.length)return'<div class="empty">시트에만 남은 기록이 없습니다</div>';
+  return r.map(x=>`<div class="pr dim"><div class="prb" style="cursor:default"><span class="m"><b>${hlPick(x.pno,q)}</b><span class="s">${[x.size,x.type].filter(Boolean).map(v=>hlPick(v,q)).join(' &nbsp;')} &nbsp;${esc(x.ds)} 등록</span>${x.note?`<span class="s">${hlPick(x.note,q)}</span>`:''}<span class="s">${x.checked?'완료 '+esc(x.at):'미완료'}${x.state==='보관'?'':' &nbsp;<span class="late">사이트에서 지워짐</span>'}</span></span><span class="e"><b>${x.qty?esc(x.qty)+'개':'-'}</b><span class="s">${hlPick(x.loc,q)}</span></span></div></div>`).join('');
+}
+async function loadArch(q){
+  if(archQ.get(q)==='wait')return;archQ.set(q,'wait');
+  try{const j=await api({action:'pickups',q});archQ.set(q,j.rows);}catch(e){archQ.set(q,'fail');}
+  const b=document.getElementById('arch');if(b&&document.getElementById('pickup-search').value.trim()===q)b.innerHTML=archRows(q);
+}
+window.retryArch=function(){const q=document.getElementById('pickup-search').value.trim();archQ.delete(q);doPickupSearch();};
+window.newPickupSearch=function(){archQ.clear();doPickupSearch();};
 window.doPickupSearch=function(){
   const sq=(document.getElementById('pickup-search').value||'').trim();
   const res=document.getElementById('pickup-search-result');
@@ -1005,7 +1021,8 @@ window.doPickupSearch=function(){
     if(matched.length)found.push({ds,items:matched});
   });
   const total=found.reduce((a,f)=>a+f.items.length,0),all=found.flatMap(f=>f.items.map(i=>({i,ds:f.ds})));
-  res.innerHTML=`<div class="sec"><div class="sec-h"><h2>검색 결과 ${total}건</h2></div>${total?all.slice(0,200).map(x=>pRow(x.i,x.ds,{check:true,q:sq})).join(''):`<div class="empty">"${esc(sq)}" 픽업 기록이 없습니다</div>`}${total>200?'<div class="empty">최근 200건까지만 표시합니다</div>':''}</div>`;
+  res.innerHTML=`<div class="sec"><div class="sec-h"><h2>검색 결과 ${total}건</h2></div>${total?all.slice(0,200).map(x=>pRow(x.i,x.ds,{check:true,q:sq})).join(''):`<div class="empty">"${esc(sq)}" 픽업 기록이 없습니다</div>`}${total>200?'<div class="empty">최근 200건까지만 표시합니다</div>':''}</div><div class="sec"><div class="sec-h"><h2>시트에만 남은 기록</h2></div><div id="arch">${archRows(sq)}</div></div>`;
+  if(!archQ.has(sq))loadArch(sq);
 };
 window.clearPickupSearch=function(){
   document.getElementById('pickup-search').value='';
@@ -1103,11 +1120,33 @@ window.addStaff=function(){if(!isOwner())return;const role=document.getElementBy
 window.removeStaff=function(id){if(!isOwner())return;if(!confirm('직원을 삭제하시겠습니까?'))return;DB.staff=DB.staff.filter(s=>s.id!==id);delete DB.off[id];delete DB.offreq[id];saveMain();renderOff();};
 
 /* ── INVENTORY ── */
-function sheetUrl(n){return`https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(n)}`;}
-function parseCSV(csv){return csv.trim().split('\n').map(line=>{const cells=[];let cur='',inQ=false;for(let i=0;i<line.length;i++){const c=line[i];if(c==='"'){if(inQ&&line[i+1]==='"'){cur+='"';i++;}else inQ=!inQ;}else if(c===','&&!inQ){cells.push(cur.trim());cur='';}else cur+=c;}cells.push(cur.trim());return cells;});}
 function nowStr(){const n=new Date();return n.getFullYear()+'.'+(n.getMonth()+1)+'.'+n.getDate()+' '+p2(n.getHours())+':'+p2(n.getMinutes());}
-async function loadSheet(sn){try{const r=await fetch(sheetUrl(sn));if(!r.ok)throw new Error(r.status);const csv=await r.text();const rows=parseCSV(csv);if(rows.length<1){INV[sn]={headers:[],rows:[],loadedAt:nowStr()};return;}INV[sn]={headers:rows[0],rows:rows.slice(1).filter(r=>r.some(c=>c)),loadedAt:nowStr()};}catch(e){INV[sn]={headers:[],rows:[],loadedAt:'',error:true};}}
-async function loadAllSheets(){await Promise.all(SHEETS.map(s=>loadSheet(s.name)));}
+async function api(body){
+  for(let n=0;n<2;n++){
+    if(!auth.currentUser)throw new Error('login');
+    const c=new AbortController(),t=setTimeout(()=>c.abort(),40000);let j;
+    try{
+      const token=await auth.currentUser.getIdToken(n>0);
+      const r=await fetch(API,{method:'POST',body:JSON.stringify({...body,token}),signal:c.signal});
+      if(!r.ok)throw new Error('http '+r.status);j=await r.json();
+    }finally{clearTimeout(t);}
+    if(j.ok)return j;
+    if(j.error!=='login')throw new Error(j.error);
+  }
+  throw new Error('login');
+}
+/* 실패하면 전에 불러온 재고를 그대로 두고 false */
+async function loadAllSheets(){
+  try{
+    const j=await api({action:'stock'}),at=nowStr();
+    SHEETS.forEach(({name:n})=>{const v=j.sheets[n];INV[n]=v&&v.length?{headers:v[0],rows:v.slice(1),loadedAt:at}:{headers:[],rows:[],loadedAt:'',error:true};});
+    return true;
+  }catch(e){
+    console.error('재고 불러오기 실패',e);
+    SHEETS.forEach(({name:n})=>{if(!INV[n])INV[n]={headers:[],rows:[],loadedAt:'',error:true};});
+    return false;
+  }
+}
 const SHORT={매장:'매장',지하2층:'B2',지하3층:'B3',지하4층:'B4',외부창고:'외부'};
 let invLoc='',invQ='',invMax=100,MERGED=[],mergedAt=-1;
 /* 다섯 탭을 품번+컬러+사이즈로 합침 */
@@ -1130,12 +1169,12 @@ function renderInv(){
   if(ws.length)rows.sort((a,b)=>a.p.localeCompare(b.p)||a.s.localeCompare(b.s,'ko',{numeric:true}));
   const q=ws[0]||'',t=v=>q?hlPick(v,q):esc(v);
   const at=(INV[SHEETS[0].name]||{}).loadedAt||'';
-  pan.innerHTML=(bad.length?`<div class="inv-info" style="color:var(--red)">${bad.join(', ')} 재고를 불러오지 못했습니다</div>`:'')+`<div class="inv-info"><span>${rows.length.toLocaleString()}종 &nbsp;구글 시트 ${at.split(' ').pop()} 기준</span><button class="link" style="color:var(--blue)" onclick="reloadInv()">새로고침</button></div>`+
+  pan.innerHTML=(invFail&&!bad.length?`<div class="inv-info" style="color:var(--red)">새로 불러오지 못해 전에 받은 재고를 보여줍니다</div>`:'')+(bad.length?`<div class="inv-info" style="color:var(--red)">${bad.join(', ')} 재고를 불러오지 못했습니다</div>`:'')+`<div class="inv-info"><span>${rows.length.toLocaleString()}종 &nbsp;${at?at.split(' ').pop()+' 기준':''}</span><button class="link" style="color:var(--blue)" onclick="reloadInv()">새로고침</button></div>`+
    (rows.length?`<table class="tbl"><thead><tr><th>품번</th>${SHEETS.map(x=>`<th class="${x.label===invLoc?'sel':''}">${SHORT[x.label]}</th>`).join('')}<th>합계</th></tr></thead><tbody>${rows.slice(0,invMax).map(o=>`<tr><td><b>${t(o.p)}</b><span>${esc(o.c.split('(')[0])} ${t(o.s)}</span></td>${SHEETS.map(x=>{const n=o.q[x.label]||0;return`<td class="${n===0?'z':''} ${x.label===invLoc?'sel':''}">${bad.includes(x.label)?'-':n}</td>`;}).join('')}<td class="t">${o.t}</td></tr>`).join('')}</tbody></table>${rows.length>invMax?`<div class="card"><button class="btn" style="width:100%" onclick="moreInv()">더 보기 (${invMax} / ${rows.length.toLocaleString()})</button></div>`:''}`:`<div class="sec"><div class="empty">${invQ?`"${esc(invQ)}" 재고가 없습니다`:'재고가 없습니다'}</div></div>`);
 }
 window.setInvLoc=function(l){invLoc=invLoc===l?'':l;invMax=100;renderInv();};
 window.moreInv=function(){invMax+=300;renderInv();};
-window.reloadInv=function(){invAt=0;ensureInv(0).then(renderInv);document.getElementById('inv-panel').innerHTML='<div class="sec"><div class="empty">재고 불러오는 중...</div></div>';};
+window.reloadInv=function(){ensureInv(-1).then(renderInv);document.getElementById('inv-panel').innerHTML='<div class="sec"><div class="empty">재고 불러오는 중...</div></div>';};
 window.searchInv=function(){invQ=document.getElementById('inv-search').value.trim();invMax=100;document.getElementById('inv-clear').style.display=invQ?'':'none';document.getElementById('inv-search').blur();ensureInv(300000).then(renderInv);};
 window.clearInvSearch=function(){document.getElementById('inv-search').value='';searchInv();};
 
@@ -1163,7 +1202,7 @@ onAuthStateChanged(auth,async u=>{
   document.body.classList.toggle('is-owner',isOwner());
   document.getElementById('acct-btn').textContent=isOwner()?'점장':'직원';
   document.getElementById('login').style.display='none';document.getElementById('login-pw').value='';
-  loadLocal();renderAll();listen();
+  loadLocal();renderAll();listen();ensureInv(300000);
 });
 const pwErr=c=>({'auth/network-request-failed':'인터넷 연결을 확인해주세요','auth/too-many-requests':'여러 번 틀려 잠시 막혔습니다. 몇 분 뒤 다시 시도해주세요','auth/operation-not-allowed':'Firebase에서 이메일/비밀번호 로그인이 꺼져 있습니다','auth/weak-password':'더 어려운 비밀번호를 사용해주세요'})[c];
 document.getElementById('login-show').onchange=e=>{document.getElementById('login-pw').type=e.target.checked?'text':'password';};
