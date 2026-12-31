@@ -235,7 +235,7 @@ input[type=checkbox]{-webkit-appearance:auto;appearance:auto;accent-color:#1565c
     <div class="tab" onclick="sw('out')">이동출고</div>
     <div class="tab" onclick="sw('pickup')">제품픽업</div>
     <div class="tab" onclick="sw('calendar')">할일 캘린더</div>
-    <div class="tab" onclick="sw('off')">휴무 관리</div>
+    <div class="tab" onclick="sw('off')">휴무 관리<span id="off-badge" style="display:none;margin-left:5px;background:#c62828;color:#fff;border-radius:9px;padding:1px 6px;font-size:10px;font-weight:600"></span></div>
     <div class="tab" onclick="sw('inventory')">재고 관리</div>
   </div>
 
@@ -381,6 +381,7 @@ input[type=checkbox]{-webkit-appearance:auto;appearance:auto;accent-color:#1565c
   <div id="panel-off" class="panel">
     <div class="stat-grid" id="off-stats"></div>
     <div id="today-off-box" style="background:var(--bg);border:0.5px solid var(--border);border-radius:10px;padding:10px;margin-bottom:10px"></div>
+    <div id="off-req"></div>
     <div id="staff-list"></div>
     <div class="card" data-owner>
       <div style="font-size:11px;font-weight:600;color:var(--text3);margin-bottom:8px">직원 추가</div>
@@ -441,7 +442,7 @@ const dates={task:new Date(today),in:new Date(today),out:new Date(today),pickup:
 // 필터 상태
 const filters={in:'전체',out:'전체',pickup:'전체'};
 
-let DB={staff:[],off:{},events:[],tasks:{},mv_in:{},mv_out:{},mv_pickup:{}};
+let DB={staff:[],off:{},offreq:{},events:[],tasks:{},mv_in:{},mv_out:{},mv_pickup:{}};
 let INV={};
 
 function fmt(d){return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())}
@@ -455,13 +456,13 @@ const mainRef=doc(db,'store','main');
    전체를 덮어쓰지 않고, 이 기기에서 바뀐 항목만 서버의 최신 데이터에 합친다.
    BASE = 마지막으로 확인한 서버 데이터, DB = 화면에 보이는 데이터, 둘의 차이 = 아직 저장 안 된 변경 */
 const MV_KEYS=['mv_in','mv_out','mv_pickup'];
-function norm(d){d=d||{};return{staff:d.staff||[],off:d.off||{},events:d.events||[],tasks:d.tasks||{},mv_in:d.mv_in||{},mv_out:d.mv_out||{},mv_pickup:d.mv_pickup||{}};}
+function norm(d){d=d||{};return{staff:d.staff||[],off:d.off||{},offreq:d.offreq||{},events:d.events||[],tasks:d.tasks||{},mv_in:d.mv_in||{},mv_out:d.mv_out||{},mv_pickup:d.mv_pickup||{}};}
 function clone(o){return JSON.parse(JSON.stringify(o));}
 let BASE=norm(),saving=false,saveAgain=false,retryTimer=null;
 function flat(d){
   const m=new Map(),put=(path,arr)=>(arr||[]).forEach(x=>m.set(JSON.stringify([...path,x.id]),{path,item:x}));
   put(['staff'],d.staff);put(['events'],d.events);
-  Object.entries(d.off||{}).forEach(([sid,arr])=>(arr||[]).forEach(v=>m.set(JSON.stringify(['off',sid,v]),{path:['off',sid],item:v})));
+  ['off','offreq'].forEach(k=>Object.entries(d[k]||{}).forEach(([sid,arr])=>(arr||[]).forEach(v=>m.set(JSON.stringify([k,sid,v]),{path:[k,sid],item:v}))));
   Object.entries(d.tasks||{}).forEach(([ds,t])=>{put(['tasks',ds,'store'],t.store);Object.entries(t.staff||{}).forEach(([sid,arr])=>put(['tasks',ds,'staff',sid],arr));});
   MV_KEYS.forEach(k=>Object.entries(d[k]||{}).forEach(([ds,arr])=>put([k,ds],arr)));
   return m;
@@ -475,7 +476,7 @@ function diff(from,to){
   const A=flat(from),B=flat(to),ops=[];
   B.forEach((v,k)=>{const o=A.get(k);if(!o)ops.push({op:'add',path:v.path,item:clone(v.item)});else if(!sameItem(o.item,v.item))ops.push({op:'edit',path:v.path,item:clone(v.item)});});
   A.forEach((v,k)=>{if(!B.has(k))ops.push({op:'del',path:v.path,item:clone(v.item)});});
-  return isOwner()?ops:ops.filter(o=>o.path[0]!=='staff');
+  return isOwner()?ops:ops.filter(o=>o.path[0]!=='staff'&&o.path[0]!=='off');
 }
 function applyOps(d,ops){
   ops.forEach(o=>{
@@ -542,7 +543,7 @@ function toast(msg,undo){
 function defS(){return[{id:'s1',role:'점장',name:'점장'},{id:'s2',role:'시니어',name:'시니어'},{id:'s3',role:'주니어',name:'주니어'}];}
 function setSyncOk(){document.getElementById('sync-dot').className='sync-dot ok';document.getElementById('sync-lbl').textContent='실시간 연결됨';document.getElementById('offline-bar').classList.remove('show');}
 function setSyncErr(){document.getElementById('sync-dot').className='sync-dot err';document.getElementById('sync-lbl').textContent='오프라인';document.getElementById('offline-bar').classList.add('show');}
-function renderAll(){renderTasks();['in','out','pickup'].forEach(t=>{if(document.getElementById('panel-'+t).classList.contains('active'))renderMv(t);});if(document.getElementById('panel-calendar').classList.contains('active'))renderCal();if(document.getElementById('panel-off').classList.contains('active'))renderOff();}
+function renderAll(){offBadge();renderTasks();['in','out','pickup'].forEach(t=>{if(document.getElementById('panel-'+t).classList.contains('active'))renderMv(t);});if(document.getElementById('panel-calendar').classList.contains('active'))renderCal();if(document.getElementById('panel-off').classList.contains('active'))renderOff();}
 
 window.sw=function(id){
   document.querySelectorAll('.tab').forEach((t,i)=>t.classList.toggle('active',['tasks','in','out','pickup','calendar','off','inventory'][i]===id));
@@ -1139,7 +1140,27 @@ document.getElementById('ev-date').value=todayStr;
 
 /* ── OFF ── */
 window.chOffMon=function(d){offM+=d;if(offM<0){offM=11;offY--;}if(offM>11){offM=0;offY++;}renderOff();};
+/* ── 휴무 신청 · 승인 ── */
+function offReqs(){const r=[];DB.staff.forEach(s=>(DB.offreq[s.id]||[]).forEach(d=>r.push({s,d})));return r.sort((a,b)=>a.d.localeCompare(b.d));}
+function offBadge(){const n=offReqs().length,b=document.getElementById('off-badge');b.textContent=n;b.style.display=n?'inline-block':'none';}
+function renderOffReq(){
+  offBadge();const rs=offReqs();
+  document.getElementById('off-req').innerHTML=rs.length?`<div style="background:var(--bg);border:1px solid var(--orange);border-radius:10px;padding:10px 12px;margin-bottom:10px"><div style="font-size:12px;font-weight:600;color:var(--orange);margin-bottom:4px">휴무 승인 대기 ${rs.length}건</div>${rs.map(({s,d})=>{
+    const same=DB.staff.filter(x=>x.id!==s.id&&(DB.off[x.id]||[]).includes(d)).map(x=>x.name);
+    return`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 0;border-top:0.5px solid var(--border)"><div style="font-size:13px;min-width:0"><b style="font-weight:600">${esc(s.name)}</b> ${d} (${dow(d)})${same.length?`<div style="font-size:11px;color:var(--red)">같은 날 휴무: ${esc(same.join(', '))}</div>`:''}</div><div style="display:flex;gap:6px;flex:none">${isOwner()?`<button class="btn btn-dark" style="min-height:36px" onclick="okOff('${s.id}','${d}')">승인</button><button class="btn" style="min-height:36px;color:var(--red)" onclick="noOff('${s.id}','${d}')">거절</button>`:`<button class="btn" style="min-height:36px" onclick="noOff('${s.id}','${d}')">신청 취소</button>`}</div></div>`;}).join('')}</div>`:'';
+}
+window.okOff=function(sid,d){
+  if(!isOwner())return;if(!DB.off[sid])DB.off[sid]=[];
+  if(!DB.off[sid].includes(d)){DB.off[sid].push(d);DB.off[sid].sort();}
+  DB.offreq[sid]=(DB.offreq[sid]||[]).filter(x=>x!==d);saveMain();renderOff();
+};
+window.noOff=function(sid,d){
+  const s=DB.staff.find(x=>x.id===sid);
+  if(!confirm((s?s.name+' ':'')+d+'\n휴무 신청을 '+(isOwner()?'거절':'취소')+'할까요?'))return;
+  DB.offreq[sid]=(DB.offreq[sid]||[]).filter(x=>x!==d);saveMain();renderOff();
+};
 function renderOff(){
+  renderOffReq();
   const total=DB.staff.length,todayOffs=DB.staff.filter(s=>(DB.off[s.id]||[]).includes(todayStr));
   const mp=offY+'-'+p2(offM+1),mc=DB.staff.reduce((a,s)=>a+((DB.off[s.id]||[]).filter(d=>d.startsWith(mp)).length),0);
   document.getElementById('off-stats').innerHTML=`<div class="stat-box"><div class="stat-num">${total}</div><div class="stat-lbl">전체 직원</div></div><div class="stat-box"><div class="stat-num" style="color:var(--red)">${todayOffs.length}</div><div class="stat-lbl">오늘 휴무</div></div><div class="stat-box"><div class="stat-num">${mc}</div><div class="stat-lbl">${offM+1}월 휴무일수</div></div>`;
@@ -1148,15 +1169,26 @@ function renderOff(){
   document.getElementById('staff-list').innerHTML=
     `<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px"><button class="nav-btn" onclick="chOffMon(-1)">‹</button><span style="font-size:14px;font-weight:600">${offY}년 ${offM+1}월 휴무</span><button class="nav-btn" onclick="chOffMon(1)">›</button></div>`+
     DB.staff.map(s=>{const ao=(DB.off[s.id]||[]).sort(),mo=ao.filter(d=>d.startsWith(mp)),col=RC[s.role]||'var(--text)';
-      return`<div class="staff-card"><div class="staff-hdr"><div style="display:flex;align-items:center;gap:5px"><div id="nw-${s.id}"><span class="staff-nm" style="color:${col}">${esc(s.name)}</span>${isOwner()?`<button class="edit-btn" onclick="startEdit('${s.id}')">✏️</button>`:''}</div><span class="staff-role">· ${s.role}</span></div><div style="display:flex;align-items:center;gap:5px"><span style="font-size:10px;background:var(--redbg);color:var(--red);padding:2px 7px;border-radius:8px">${mo.length}일</span>${isOwner()?`<button class="btn btn-sm btn-danger" onclick="removeStaff('${s.id}')">삭제</button>`:''}</div></div><div>${mo.map(d=>{const di=ao.indexOf(d);return`<span class="off-chip">${d}(${dow(d)})<button class="off-chip-del" onclick="removeOff('${s.id}',${di})">✕</button></span>`;}).join('')||`<span style="font-size:11px;color:var(--text3)">${offM+1}월 휴무 없음</span>`}</div><div class="add-off-row"><input type="date" id="od-${s.id}" value="${todayStr}" style="margin:0"><button class="btn btn-sm" onclick="addOff('${s.id}')">휴무 추가</button></div></div>`;
+      return`<div class="staff-card"><div class="staff-hdr"><div style="display:flex;align-items:center;gap:5px"><div id="nw-${s.id}"><span class="staff-nm" style="color:${col}">${esc(s.name)}</span>${isOwner()?`<button class="edit-btn" onclick="startEdit('${s.id}')">✏️</button>`:''}</div><span class="staff-role">· ${s.role}</span></div><div style="display:flex;align-items:center;gap:5px"><span style="font-size:10px;background:var(--redbg);color:var(--red);padding:2px 7px;border-radius:8px">${mo.length}일</span>${isOwner()?`<button class="btn btn-sm btn-danger" onclick="removeStaff('${s.id}')">삭제</button>`:''}</div></div><div>${mo.map(d=>{const di=ao.indexOf(d);return`<span class="off-chip">${d}(${dow(d)})${isOwner()?`<button class="off-chip-del" onclick="removeOff('${s.id}',${di})">✕</button>`:''}</span>`;}).join('')||`<span style="font-size:11px;color:var(--text3)">${offM+1}월 휴무 없음</span>`}</div><div class="add-off-row"><input type="date" id="od-${s.id}" value="${todayStr}" style="margin:0"><button class="btn btn-sm" onclick="addOff('${s.id}')">${isOwner()?'휴무 추가':'휴무 신청'}</button></div></div>`;
     }).join('');
 }
 window.startEdit=function(sid){if(!isOwner())return;const s=DB.staff.find(x=>x.id===sid);if(!s)return;const w=document.getElementById('nw-'+sid);w.innerHTML=`<input class="nm-inp" id="ni-${sid}" value="${esc(s.name)}" maxlength="10" onkeydown="if(event.key==='Enter')saveName('${sid}');if(event.key==='Escape')renderOff()"><button class="edit-btn" onclick="saveName('${sid}')">✓</button><button class="edit-btn" onclick="renderOff()">✕</button>`;setTimeout(()=>{const i=document.getElementById('ni-'+sid);if(i){i.focus();i.select();}},40);};
 window.saveName=function(sid){if(!isOwner())return;const i=document.getElementById('ni-'+sid);if(!i)return;const v=i.value.trim();if(!v)return;const s=DB.staff.find(x=>x.id===sid);if(s)s.name=v;saveMain();renderOff();renderTasks();};
-window.addOff=function(sid){const v=document.getElementById('od-'+sid).value;if(!v)return;if(!DB.off[sid])DB.off[sid]=[];if(!DB.off[sid].includes(v)){DB.off[sid].push(v);DB.off[sid].sort();}saveMain();renderOff();};
-window.removeOff=function(sid,di){if(!confirm('휴무를 삭제할까요?\n\n'+DB.off[sid][di]))return;DB.off[sid].splice(di,1);saveMain();renderOff();};
+window.addOff=function(sid){
+  const v=document.getElementById('od-'+sid).value;if(!v)return;
+  if((DB.off[sid]||[]).includes(v)){alert('이미 등록된 휴무입니다');return;}
+  if(isOwner()){
+    if(!DB.off[sid])DB.off[sid]=[];DB.off[sid].push(v);DB.off[sid].sort();
+    if(DB.offreq[sid])DB.offreq[sid]=DB.offreq[sid].filter(x=>x!==v);
+  }else{
+    if((DB.offreq[sid]||[]).includes(v)){alert('이미 신청한 날짜입니다');return;}
+    if(!DB.offreq[sid])DB.offreq[sid]=[];DB.offreq[sid].push(v);
+  }
+  saveMain();renderOff();
+};
+window.removeOff=function(sid,di){if(!isOwner())return;if(!confirm('휴무를 삭제할까요?\n\n'+DB.off[sid][di]))return;DB.off[sid].splice(di,1);saveMain();renderOff();};
 window.addStaff=function(){if(!isOwner())return;const role=document.getElementById('new-role').value,name=document.getElementById('new-name').value.trim();if(!name)return;DB.staff.push({id:'s'+Date.now(),role,name});document.getElementById('new-name').value='';saveMain();renderOff();};
-window.removeStaff=function(id){if(!isOwner())return;if(!confirm('직원을 삭제하시겠습니까?'))return;DB.staff=DB.staff.filter(s=>s.id!==id);delete DB.off[id];saveMain();renderOff();};
+window.removeStaff=function(id){if(!isOwner())return;if(!confirm('직원을 삭제하시겠습니까?'))return;DB.staff=DB.staff.filter(s=>s.id!==id);delete DB.off[id];delete DB.offreq[id];saveMain();renderOff();};
 
 /* ── INVENTORY ── */
 function sheetUrl(n){return`https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(n)}`;}
