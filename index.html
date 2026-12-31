@@ -174,6 +174,16 @@ input:focus,select:focus{border-color:var(--text)}
 .mv-del:hover{color:var(--red)}
 .mv-carry-lbl{font-size:10px;color:var(--orange);font-weight:500}
 .mv-done-time{font-size:10px;color:var(--text3)}
+.loc-row{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.loc-btn{min-height:38px;padding:6px 12px;border-radius:10px;border:1px solid var(--border2);background:var(--bg);color:var(--text);font-size:13px;font-family:inherit;cursor:pointer}
+.loc-btn b{font-weight:600;color:var(--blue);margin-left:4px}
+.loc-btn.zero b{color:var(--text3)}
+.loc-btn.active{background:var(--text);color:var(--bg);border-color:var(--text)}.loc-btn.active b{color:inherit}
+.stk{border:0.5px solid var(--border);border-radius:10px;background:var(--bg);margin-bottom:8px;max-height:46vh;overflow-y:auto}
+.stk-item{padding:9px 10px;border-bottom:0.5px solid var(--border)}.stk-item:last-child{border-bottom:0}
+.stk-ttl{font-size:13px;margin-bottom:6px;color:var(--text)}.stk-ttl b{font-weight:600}
+.stk-msg{padding:10px;font-size:12px;color:var(--text3)}
+.loc-chg{font-family:inherit;border:0;cursor:pointer;min-height:26px}
 .type-chip{font-size:10px;padding:1px 6px;border-radius:5px;font-weight:500}
 .type-자동{background:var(--bluebg);color:var(--blue)}
 .type-권고{background:var(--purplebg);color:var(--purple)}
@@ -296,16 +306,21 @@ input:focus,select:focus{border-color:var(--text)}
     <div id="pickup-search-result" style="margin-bottom:8px"></div>
     <div class="mv-add-form">
       <div class="mv-add-form-title">+ 제품픽업 등록</div>
-      <div class="mv-grid mv-grid-4" style="margin-bottom:6px">
-        <input type="text" id="pickup-pno" placeholder="품번">
-        <input type="text" id="pickup-size" placeholder="사이즈">
-        <input type="number" id="pickup-qty" placeholder="개수" min="1">
+      <div style="display:flex;gap:6px;margin-bottom:6px">
+        <input type="text" id="pickup-pno" placeholder="품번 (일부만 입력해도 됨)" autocapitalize="characters" autocomplete="off" style="flex:1;min-width:0;margin:0" oninput="pickEdited()" onchange="renderLocBtns()" onkeydown="if(event.key==='Enter')findStock()">
+        <button class="btn btn-dark" id="pickup-find" onclick="findStock()">재고 찾기</button>
+      </div>
+      <div id="pickup-stock"></div>
+      <div class="mv-grid mv-grid-4" style="margin-bottom:8px;grid-template-columns:1fr 1fr 1fr">
+        <input type="text" id="pickup-size" placeholder="사이즈" autocomplete="off" oninput="pickEdited()" onchange="renderLocBtns()">
+        <input type="number" id="pickup-qty" placeholder="개수" min="1" inputmode="numeric" oninput="renderLocSum()">
         <select id="pickup-type"><option value="">종류 선택</option><option>NCP몰</option><option>네이버몰</option><option>자동</option><option>권고</option><option>요청</option><option>교환</option><option>주문</option></select>
       </div>
-      <div class="mv-grid mv-grid-2" style="margin-bottom:8px">
-        <input type="text" id="pickup-loc" placeholder="창고위치">
-        <input type="text" id="pickup-note" placeholder="메모(선택)">
-      </div>
+      <div style="font-size:11px;font-weight:600;color:var(--text3);margin-bottom:5px">창고위치 (필수)</div>
+      <input type="hidden" id="pickup-loc">
+      <div class="loc-row" id="pickup-loc-btns"></div>
+      <input type="text" id="pickup-note" placeholder="메모(선택)" style="margin-bottom:8px">
+      <div id="pickup-loc-sum" style="font-size:13px;font-weight:600;margin-bottom:8px;color:var(--text2)"></div>
       <button class="btn btn-dark" onclick="addMv('pickup')">등록</button>
     </div>
     <div id="pickup-list"></div>
@@ -379,7 +394,7 @@ input:focus,select:focus{border-color:var(--text)}
 
 <script type="module">
 import{initializeApp}from"https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-import{getFirestore,doc,getDoc,setDoc,onSnapshot}from"https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import{getFirestore,doc,runTransaction,onSnapshot}from"https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 const FB={apiKey:"AIzaSyBgdV3uZDrQiibjy5Ixn2iA_pPOwg6CxgA",authDomain:"northface-chungjung.firebaseapp.com",projectId:"northface-chungjung",storageBucket:"northface-chungjung.firebasestorage.app",messagingSenderId:"475467571780",appId:"1:475467571780:web:ea1399d99f939d26391211"};
 const db=getFirestore(initializeApp(FB));
 
@@ -405,7 +420,6 @@ const filters={in:'전체',out:'전체',pickup:'전체'};
 
 let DB={staff:[],off:{},events:[],tasks:{},mv_in:{},mv_out:{},mv_pickup:{}};
 let INV={};
-let savingMain=false;
 
 function fmt(d){return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())}
 function p2(n){return String(n).padStart(2,'0')}
@@ -414,17 +428,94 @@ function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').
 function dnStr(d){const dn=['일','월','화','수','목','금','토'];return d.getFullYear()+'년 '+(d.getMonth()+1)+'월 '+d.getDate()+'일 ('+dn[d.getDay()]+')';}
 
 const mainRef=doc(db,'store','main');
-async function loadMain(){
-  try{const s=await getDoc(mainRef);if(s.exists()){const d=s.data();DB={staff:d.staff||defS(),off:d.off||{},events:d.events||[],tasks:d.tasks||{},mv_in:d.mv_in||{},mv_out:d.mv_out||{},mv_pickup:d.mv_pickup||{}};}else{DB.staff=defS();await saveMain();}setSyncOk();renderAll();}
-  catch(e){setSyncErr();try{const d=JSON.parse(localStorage.getItem('nf_main')||'null');if(d)DB=d;else DB.staff=defS();}catch(e2){DB.staff=defS();}renderAll();}
+/* ── 저장 방식 ──
+   전체를 덮어쓰지 않고, 이 기기에서 바뀐 항목만 서버의 최신 데이터에 합친다.
+   BASE = 마지막으로 확인한 서버 데이터, DB = 화면에 보이는 데이터, 둘의 차이 = 아직 저장 안 된 변경 */
+const MV_KEYS=['mv_in','mv_out','mv_pickup'];
+function norm(d){d=d||{};return{staff:d.staff||[],off:d.off||{},events:d.events||[],tasks:d.tasks||{},mv_in:d.mv_in||{},mv_out:d.mv_out||{},mv_pickup:d.mv_pickup||{}};}
+function clone(o){return JSON.parse(JSON.stringify(o));}
+let BASE=norm(),saving=false,saveAgain=false,retryTimer=null;
+function flat(d){
+  const m=new Map(),put=(path,arr)=>(arr||[]).forEach(x=>m.set(JSON.stringify([...path,x.id]),{path,item:x}));
+  put(['staff'],d.staff);put(['events'],d.events);
+  Object.entries(d.off||{}).forEach(([sid,arr])=>(arr||[]).forEach(v=>m.set(JSON.stringify(['off',sid,v]),{path:['off',sid],item:v})));
+  Object.entries(d.tasks||{}).forEach(([ds,t])=>{put(['tasks',ds,'store'],t.store);Object.entries(t.staff||{}).forEach(([sid,arr])=>put(['tasks',ds,'staff',sid],arr));});
+  MV_KEYS.forEach(k=>Object.entries(d[k]||{}).forEach(([ds,arr])=>put([k,ds],arr)));
+  return m;
 }
+const keyOf=x=>typeof x==='string'?x:x.id;
+function sameItem(a,b){
+  if(typeof a!=='object'||typeof b!=='object')return a===b;
+  return[...new Set([...Object.keys(a),...Object.keys(b)])].every(k=>JSON.stringify(a[k])===JSON.stringify(b[k]));
+}
+function diff(from,to){
+  const A=flat(from),B=flat(to),ops=[];
+  B.forEach((v,k)=>{const o=A.get(k);if(!o)ops.push({op:'add',path:v.path,item:clone(v.item)});else if(!sameItem(o.item,v.item))ops.push({op:'edit',path:v.path,item:clone(v.item)});});
+  A.forEach((v,k)=>{if(!B.has(k))ops.push({op:'del',path:v.path,item:clone(v.item)});});
+  return ops;
+}
+function applyOps(d,ops){
+  ops.forEach(o=>{
+    let c=d;
+    o.path.slice(0,-1).forEach(p=>{if(!c[p])c[p]={};c=c[p];});
+    const last=o.path[o.path.length-1];if(!c[last])c[last]=[];
+    if(o.path[0]==='tasks'){const t=d.tasks[o.path[1]];if(!t.store)t.store=[];if(!t.staff)t.staff={};}
+    const arr=c[last],i=arr.findIndex(x=>keyOf(x)===keyOf(o.item));
+    if(o.op==='del'){if(i>-1)arr.splice(i,1);}
+    else if(i>-1)arr[i]=clone(o.item);
+    else if(o.op==='add')arr.push(clone(o.item));
+  });
+  d.events.sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+  return d;
+}
+function keepLocal(){try{localStorage.setItem('nf_sync',JSON.stringify({base:BASE,ops:diff(BASE,DB)}));}catch(e){}}
+function loadLocal(){
+  try{const p=JSON.parse(localStorage.getItem('nf_sync')||'null');if(p&&p.base){BASE=norm(p.base);DB=applyOps(clone(BASE),p.ops||[]);return;}}catch(e){}
+  try{const d=JSON.parse(localStorage.getItem('nf_main')||'null');if(d){BASE=norm(d);DB=clone(BASE);return;}}catch(e){}
+  BASE=norm({staff:defS()});DB=clone(BASE);
+}
+function showSync(){const n=diff(BASE,DB).length;if(!n)setSyncOk();else{setSyncErr();document.getElementById('sync-lbl').textContent='저장 대기 '+n+'건';}}
 async function saveMain(){
-  if(savingMain)return;savingMain=true;
-  try{await setDoc(mainRef,DB);try{localStorage.setItem('nf_main',JSON.stringify(DB))}catch(e){}setSyncOk();}
-  catch(e){setSyncErr();try{localStorage.setItem('nf_main',JSON.stringify(DB))}catch(e2){}}
-  savingMain=false;
+  keepLocal();
+  if(saving){saveAgain=true;return;}
+  const ops=diff(BASE,DB);if(!ops.length)return;
+  if(!navigator.onLine){showSync();return;}
+  saving=true;clearTimeout(retryTimer);let ok=false;
+  try{
+    await runTransaction(db,async tx=>{
+      const s=await tx.get(mainRef),raw=s.exists()?s.data():{};
+      tx.set(mainRef,{...raw,...applyOps(norm(clone(raw)),ops)});
+    });
+    applyOps(BASE,ops);ok=true;
+  }catch(e){console.error('저장 실패',e);}
+  saving=false;keepLocal();showSync();
+  if(!ok){saveAgain=false;retryTimer=setTimeout(saveMain,10000);}
+  else if(saveAgain){saveAgain=false;saveMain();}
 }
-onSnapshot(mainRef,(s)=>{if(s.exists()&&!savingMain){const d=s.data();DB={staff:d.staff||DB.staff,off:d.off||{},events:d.events||[],tasks:d.tasks||{},mv_in:d.mv_in||{},mv_out:d.mv_out||{},mv_pickup:d.mv_pickup||{}};setSyncOk();renderAll();}},()=>setSyncErr());
+function onServer(s){
+  if(!s.exists()&&s.metadata.fromCache)return;
+  const ops=diff(BASE,DB);
+  if(s.exists())BASE=norm(clone(s.data()));
+  else{BASE=norm();if(!ops.some(o=>o.path[0]==='staff'))ops.push(...defS().map(x=>({op:'add',path:['staff'],item:x})));}
+  DB=applyOps(clone(BASE),ops);
+  keepLocal();showSync();
+  if(!isTyping())renderAll();else renderLater=true;
+  if(ops.length&&!saving)saveMain();
+}
+/* 입력 중에 화면이 새로 그려져 글자가 지워지는 것 방지 */
+let renderLater=false;
+function isTyping(){const a=document.activeElement;return!!(a&&a.closest&&a.closest('#task-sections,#in-list,#staff-list')&&/INPUT|SELECT|TEXTAREA/.test(a.tagName));}
+document.addEventListener('focusout',()=>setTimeout(()=>{if(renderLater&&!isTyping()){renderLater=false;renderAll();}},300));
+/* 되돌리기 알림 */
+let toastTimer=null;
+function toast(msg,undo){
+  let t=document.getElementById('nf-toast');
+  if(!t){t=document.createElement('div');t.id='nf-toast';t.style.cssText='position:fixed;left:12px;right:12px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:9999;background:#222;color:#fff;border-radius:12px;padding:12px 14px;font-size:13px;display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:520px;margin:0 auto';document.body.appendChild(t);}
+  t.textContent='';const sp=document.createElement('span');sp.textContent=msg;t.appendChild(sp);
+  const b=document.createElement('button');b.textContent='되돌리기';b.style.cssText='background:none;border:0;color:#8ec5ff;font-size:14px;font-weight:600;padding:6px;white-space:nowrap';
+  b.onclick=()=>{t.style.display='none';undo();};t.appendChild(b);t.style.display='flex';
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.style.display='none';},7000);
+}
 function defS(){return[{id:'s1',role:'점장',name:'장준영'},{id:'s2',role:'시니어',name:'공석'},{id:'s3',role:'주니어',name:'이아연'}];}
 function setSyncOk(){document.getElementById('sync-dot').className='sync-dot ok';document.getElementById('sync-lbl').textContent='실시간 연결됨';document.getElementById('offline-bar').classList.remove('show');}
 function setSyncErr(){document.getElementById('sync-dot').className='sync-dot err';document.getElementById('sync-lbl').textContent='오프라인';document.getElementById('offline-bar').classList.add('show');}
@@ -434,6 +525,7 @@ window.sw=function(id){
   document.querySelectorAll('.tab').forEach((t,i)=>t.classList.toggle('active',['tasks','in','out','pickup','calendar','off','inventory'][i]===id));
   document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
   document.getElementById('panel-'+id).classList.add('active');
+  if(id==='pickup'){renderLocBtns();ensureInv(300000).then(()=>renderLocBtns());}
   if(id==='calendar')renderCal();else if(id==='off')renderOff();else if(id==='inventory')renderInvPanel();else if(['tasks','in','out','pickup'].includes(id))renderMv(id);
 };
 
@@ -498,12 +590,14 @@ function renderTasks(){
     });
   });
 
+  const oldPick=Object.keys(DB.mv_pickup||{}).filter(d=>d<fmt(new Date(new Date(todayStr+'T00:00:00').getTime()-3*86400000))).reduce((n,d)=>n+(DB.mv_pickup[d]||[]).filter(i=>!i.checked).length,0);
   let html='';
   // 미체크 이동항목 표시
-  if(isToday&&uncheckedItems.length>0){
+  if(isToday&&(uncheckedItems.length>0||oldPick)){
     html+=`<div class="task-section" style="border-color:rgba(21,101,192,.2)">
-      <div class="task-sec-hdr"><span class="task-sec-name" style="color:var(--blue)">⚠ 미완료 이동/픽업</span><span class="task-prog">${uncheckedItems.length}건</span></div>
+      <div class="task-sec-hdr"><span class="task-sec-name" style="color:var(--blue)">⚠ 미완료 이동/픽업</span><span class="task-prog">${uncheckedItems.length+oldPick}건</span></div>
       <div>`;
+    if(oldPick)html+=`<div class="task-item" style="cursor:pointer" onclick="sw('pickup')"><div class="task-body"><span class="bdg bdg-pickup">제품픽업</span> <span class="task-txt">3일 넘은 미완료 ${oldPick}건 — 눌러서 보기</span></div></div>`;
     uncheckedItems.forEach(u=>{
       html+=`<div class="task-item"><div class="task-body">
         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
@@ -543,7 +637,7 @@ function getItems(ds,type,sid){if(!DB.tasks[ds])DB.tasks[ds]={store:[],staff:{}}
 window.addTask=function(ds,type,sid,inpId){const el=document.getElementById(inpId);const txt=el.value.trim();if(!txt)return;getItems(ds,type,sid).push({id:'t'+Date.now(),text:txt,done:false,doneAt:null});el.value='';saveMain();renderTasks();};
 window.checkTask=function(ds,type,sid,id){const t=getItems(ds,type,sid).find(x=>x.id===id);if(!t||t._isMv)return;t.done=!t.done;if(t.done){const n=new Date();t.doneAt=p2(n.getHours())+':'+p2(n.getMinutes());}else t.doneAt=null;saveMain();renderTasks();};
 window.checkCarry=function(ds,type,sid,pid){const prevDs=fmt(new Date(new Date(ds+'T00:00:00').getTime()-86400000));const t=getItems(prevDs,type,sid).find(x=>x.id===pid);if(!t)return;t.done=!t.done;if(t.done){const n=new Date();t.doneAt=p2(n.getHours())+':'+p2(n.getMinutes());}else t.doneAt=null;saveMain();renderTasks();};
-window.delTask=function(ds,type,sid,id){if(id.startsWith('__mv__'))return;const items=getItems(ds,type,sid);const i=items.findIndex(x=>x.id===id);if(i>-1)items.splice(i,1);saveMain();renderTasks();};
+window.delTask=function(ds,type,sid,id){if(id.startsWith('__mv__'))return;const items=getItems(ds,type,sid);const i=items.findIndex(x=>x.id===id);if(i<0||!confirm('할일을 삭제할까요?\n\n'+items[i].text))return;items.splice(i,1);saveMain();renderTasks();};
 
 /* ── MOVEMENT COMMON ── */
 function getMvItems(key,ds){if(!DB[key])DB[key]={};if(!DB[key][ds])DB[key][ds]=[];return DB[key][ds];}
@@ -644,7 +738,7 @@ window.addMv=function(type){
   const pno=document.getElementById(type+'-pno').value.trim();
   if(!pno){alert('품번을 입력해주세요');return;}
   const ds=fmt(dates[type]);
-  const item={id:'m'+Date.now(),pno,checked:false,checkedAt:null};
+  const item={id:'m'+Date.now()+Math.random().toString(36).slice(2,6),pno,checked:false,checkedAt:null};
   if(type==='in'){
     item.size=document.getElementById('in-size').value.trim()||'';
     item.qty=document.getElementById('in-qty').value||'';
@@ -666,15 +760,20 @@ window.addMv=function(type){
     ['out-size','out-qty','out-dong','out-waybill'].forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
     document.getElementById('out-type').selectedIndex=0;document.getElementById('out-send').selectedIndex=0;
   } else if(type==='pickup'){
-    item.size=document.getElementById('pickup-size').value.trim()||'';
-    item.qty=document.getElementById('pickup-qty').value||'';
+    const pk=pickNow();
+    if(!pk.loc){alert('창고위치를 선택해주세요');return;}
+    if(!stockOk(pk.pno,pk.size,pk.loc,pk.qty,'등록'))return;
+    item.size=pk.size;
+    item.qty=String(pk.qty);
+    if(pickColor)item.color=pickColor;
     item.type=document.getElementById('pickup-type').value||'';
-    item.loc=document.getElementById('pickup-loc').value.trim()||'';
+    item.loc=pk.loc;
     item.note=document.getElementById('pickup-note').value.trim()||'';
     ['pickup-size','pickup-qty','pickup-loc','pickup-note'].forEach(id=>{document.getElementById(id).value='';});
     document.getElementById('pickup-type').selectedIndex=0;
   }
   document.getElementById(type+'-pno').value='';
+  if(type==='pickup'){pickColor='';document.getElementById('pickup-stock').innerHTML='';renderLocBtns();}
   getMvItems('mv_'+type,ds).push(item);
   saveMain();renderMv(type);renderTasks();
 };
@@ -684,6 +783,7 @@ window.checkMv=function(key,ds,id){
   if(i.checked){const n=new Date();i.checkedAt=p2(n.getHours())+':'+p2(n.getMinutes());}else i.checkedAt=null;
   saveMain();
   const type=key.replace('mv_','');renderMv(type);renderTasks();
+  if(i.checked&&ds!==fmt(dates[type]))toast(i.pno+' 완료 → '+ds+' 날짜에 보관됨',()=>{const x=getMvItems(key,ds).find(v=>v.id===id);if(x&&x.checked)checkMv(key,ds,id);});
 };
 window.updateInDate=function(ds,id){
   const items=getMvItems('mv_in',ds);
@@ -717,7 +817,10 @@ window.checkMvDual=function(key,ds,id,which){
   saveMain();const type=key.replace('mv_','');renderMv(type);renderTasks();
 };
 window.delMv=function(key,ds,id){
-  const items=getMvItems(key,ds);const idx=items.findIndex(x=>x.id===id);if(idx>-1)items.splice(idx,1);
+  const items=getMvItems(key,ds);const idx=items.findIndex(x=>x.id===id);if(idx<0)return;
+  const it=items[idx];
+  if(!confirm('삭제할까요?\n\n'+[it.pno,it.size,it.qty?it.qty+'개':'',it.type].filter(Boolean).join(' / ')+'\n('+ds+' 등록)'))return;
+  items.splice(idx,1);
   saveMain();const type=key.replace('mv_','');renderMv(type);renderTasks();
 };
 
@@ -795,6 +898,86 @@ function mvOutRow(i,ds,carry){
   </div>`;
 }
 
+/* ── 제품픽업: 재고 찾기 · 창고 선택 ── */
+const LOCS=[...SHEETS.map(x=>x.label),'기타'];
+let pickColor='',FOUND=[],invAt=0,invBusy=null;
+const nk=v=>String(v||'').trim().toUpperCase();
+function invReady(){return SHEETS.every(x=>INV[x.name]&&!INV[x.name].error);}
+function ensureInv(maxAge){
+  if(invBusy)return invBusy;
+  if(invReady()&&Date.now()-invAt<maxAge)return Promise.resolve();
+  return invBusy=loadAllSheets().then(()=>{invAt=Date.now();}).finally(()=>{invBusy=null;});
+}
+function cols(inv){const h=inv.headers||[],f=(n,d)=>{const i=h.findIndex(x=>String(x).includes(n));return i<0?d:i;};return{p:f('품번',0),c:f('컬러',1),s:f('사이즈',2),q:f('수량',3)};}
+/* 품번+사이즈의 창고별 수량. 어느 창고에도 없으면 null */
+function stockOf(pno,size){
+  if(!invReady()||!nk(pno))return null;
+  const out={};let hit=false;
+  SHEETS.forEach(sh=>{const inv=INV[sh.name],k=cols(inv);out[sh.label]=0;
+    inv.rows.forEach(r=>{if(nk(r[k.p])===nk(pno)&&nk(r[k.s])===nk(size)){hit=true;out[sh.label]+=parseInt(r[k.q])||0;}});});
+  return hit?out:null;
+}
+function stockOk(pno,size,loc,qty,verb){
+  if(loc==='기타'||!invReady())return true;
+  const st=stockOf(pno,size);
+  if(!st)return confirm('재고 시트에서 '+pno+(size?' / '+size:'')+' 을(를) 찾지 못했습니다.\n그래도 '+verb+'할까요?');
+  if(st[loc]>=qty)return true;
+  return confirm((st[loc]>0?loc+' 재고는 '+st[loc]+'개입니다. ('+qty+'개 필요)':loc+'에는 재고가 없습니다.')+'\n시트 기준입니다. 그래도 '+verb+'할까요?');
+}
+function pickNow(){const v=id=>document.getElementById(id).value.trim();return{pno:v('pickup-pno'),size:v('pickup-size'),qty:Math.max(1,parseInt(v('pickup-qty'))||1),loc:v('pickup-loc')};}
+window.pickEdited=function(){pickColor='';};
+function locBtns(st,cur,fn){return LOCS.map((l,i)=>{const n=st&&l!=='기타'?st[l]:null;return`<button type="button" class="loc-btn ${l===cur?'active':''} ${n!==null&&n<=0?'zero':''}" onclick="${fn}(${i})">${l}${n!==null?`<b>${n}개</b>`:''}</button>`;}).join('');}
+window.renderLocBtns=function(){const p=pickNow();document.getElementById('pickup-loc-btns').innerHTML=locBtns(stockOf(p.pno,p.size),p.loc,'setPickLoc');renderLocSum();};
+window.renderLocSum=function(){const p=pickNow();document.getElementById('pickup-loc-sum').textContent=p.pno&&p.loc?'→ '+(p.loc==='기타'?'기타 위치':p.loc)+'에서 '+p.qty+'개 픽업':'';};
+window.setPickLoc=function(i){document.getElementById('pickup-loc').value=LOCS[i];renderLocBtns();};
+window.findStock=async function(){
+  const q=nk(document.getElementById('pickup-pno').value),box=document.getElementById('pickup-stock'),btn=document.getElementById('pickup-find');
+  if(q.length<3){alert('품번을 3글자 이상 입력해주세요');return;}
+  box.innerHTML='<div class="stk"><div class="stk-msg">재고 불러오는 중...</div></div>';btn.disabled=true;
+  try{await ensureInv(60000);}finally{btn.disabled=false;}
+  const bad=SHEETS.filter(x=>!INV[x.name]||INV[x.name].error).map(x=>x.label);
+  const m=new Map();
+  SHEETS.forEach(sh=>{const inv=INV[sh.name];if(!inv||inv.error)return;const k=cols(inv);
+    inv.rows.forEach(r=>{if(!nk(r[k.p]).includes(q))return;const key=nk(r[k.p])+'|'+nk(r[k.s]);
+      if(!m.has(key))m.set(key,{pno:r[k.p],size:r[k.s]||'',color:r[k.c]||'',st:{}});
+      const o=m.get(key);o.st[sh.label]=(o.st[sh.label]||0)+(parseInt(r[k.q])||0);});});
+  FOUND=[...m.values()].sort((a,b)=>a.pno.localeCompare(b.pno)||a.size.localeCompare(b.size,'ko',{numeric:true}));
+  let html=bad.length?`<div class="stk-msg" style="color:var(--red)">${bad.join(', ')} 재고를 불러오지 못했습니다. 다시 시도해주세요.</div>`:'';
+  if(!FOUND.length)html+=`<div class="stk-msg">"${esc(q)}" 재고 없음 — 직접 입력해서 등록할 수 있습니다</div>`;
+  else html+=`<div class="stk-msg">가져올 창고를 누르세요 (${FOUND.length}건)</div>`;
+  html+=FOUND.slice(0,60).map((o,i)=>{const ls=SHEETS.map((x,j)=>[x.label,j]).filter(([l])=>o.st[l]>0);
+    return`<div class="stk-item"><div class="stk-ttl"><b>${esc(o.pno)}</b> · ${esc(o.size)} <span style="color:var(--text3)">${esc(o.color)}</span></div><div class="loc-row" style="margin:0">${ls.length?ls.map(([l,j])=>`<button type="button" class="loc-btn" onclick="pickStock(${i},${j})">${l}<b>${o.st[l]}개</b></button>`).join(''):'<span style="font-size:12px;color:var(--text3)">모든 창고 0개</span>'}</div></div>`;}).join('');
+  if(FOUND.length>60)html+=`<div class="stk-msg">60건까지만 표시합니다. 품번을 더 입력해주세요.</div>`;
+  box.innerHTML='<div class="stk">'+html+'</div>';renderLocBtns();
+};
+window.pickStock=function(i,j){
+  const o=FOUND[i],set=(id,v)=>{document.getElementById(id).value=v;};if(!o)return;
+  set('pickup-pno',o.pno);set('pickup-size',o.size);set('pickup-loc',SHEETS[j].label);pickColor=o.color;
+  if(!document.getElementById('pickup-qty').value)set('pickup-qty','1');
+  document.getElementById('pickup-stock').innerHTML='';renderLocBtns();
+};
+/* 등록한 뒤 창고 바꾸기 */
+let locEdit=null;
+window.openLoc=async function(ds,id){
+  const it=getMvItems('mv_pickup',ds).find(x=>x.id===id);if(!it)return;
+  locEdit={ds,id};
+  let w=document.getElementById('loc-modal');
+  if(!w){w=document.createElement('div');w.id='loc-modal';w.style.cssText='position:fixed;inset:0;z-index:9998;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center';w.onclick=e=>{if(e.target===w)closeLoc();};document.body.appendChild(w);}
+  const draw=msg=>{const st=stockOf(it.pno,it.size);
+    w.innerHTML=`<div style="background:var(--bg);color:var(--text);width:100%;max-width:520px;border-radius:16px 16px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom))"><div style="font-size:15px;font-weight:600;margin-bottom:2px">창고 바꾸기</div><div style="font-size:12px;color:var(--text2);margin-bottom:12px">${esc(it.pno)}${it.size?' / '+esc(it.size):''} · ${it.qty||1}개 · 현재: ${esc(it.loc||'없음')}</div><div class="loc-row">${locBtns(st,it.loc,'saveLoc')}</div><div style="font-size:11px;color:var(--text3);min-height:16px;margin-bottom:8px">${msg||(st?'':'재고 시트와 품번·사이즈가 달라 수량을 표시할 수 없습니다')}</div><button type="button" class="btn" style="width:100%;min-height:42px" onclick="closeLoc()">닫기</button></div>`;};
+  w.style.display='flex';draw(invReady()?'':'수량 불러오는 중...');
+  await ensureInv(60000);if(locEdit&&locEdit.id===id)draw(invReady()?'':'재고를 불러오지 못했습니다');
+};
+window.closeLoc=function(){locEdit=null;const w=document.getElementById('loc-modal');if(w)w.style.display='none';};
+window.saveLoc=function(i){
+  if(!locEdit)return;const it=getMvItems('mv_pickup',locEdit.ds).find(x=>x.id===locEdit.id);
+  if(!it){alert('이미 삭제된 픽업입니다');closeLoc();return;}
+  if(it.loc!==LOCS[i]){if(!stockOk(it.pno,it.size,LOCS[i],parseInt(it.qty)||1,'변경'))return;it.loc=LOCS[i];saveMain();}
+  closeLoc();renderPickup();if(document.getElementById('pickup-search').value.trim())doPickupSearch();
+};
+let oldOpen=null;
+window.toggleOldPickup=function(open){oldOpen=open;renderPickup();};
+
 /* ── 제품픽업 ── */
 function renderPickup(){
   updateDateNav('pickup');
@@ -803,22 +986,20 @@ function renderPickup(){
   const f=filters.pickup;
   const items=getMvItems('mv_pickup',ds);
   const filtered=items.filter(i=>f==='전체'||i.type===f);
-  // 3일치 미완료 수집
-  const prev3Pickup=[];
-  for(let d=1;d<=3;d++){
-    const pastDs=fmt(new Date(new Date(ds+'T00:00:00').getTime()-d*86400000));
-    const pastItems=(DB.mv_pickup[pastDs]||[]).filter(i=>!i.checked).filter(i=>f==='전체'||i.type===f);
-    if(pastItems.length)prev3Pickup.push({ds:pastDs,items:pastItems});
-  }
+  // 지난 미완료: 완료할 때까지 날짜 제한 없이 표시
+  const d3=fmt(new Date(new Date(ds+'T00:00:00').getTime()-3*86400000));
+  const past=Object.keys(DB.mv_pickup).filter(d=>d<ds).sort().reverse().map(d=>({ds:d,items:(DB.mv_pickup[d]||[]).filter(i=>!i.checked&&(f==='전체'||i.type===f))})).filter(x=>x.items.length);
+  const recent=past.filter(x=>x.ds>=d3),old=past.filter(x=>x.ds<d3),oldN=old.reduce((n,x)=>n+x.items.length,0);
+  const group=arr=>arr.map(x=>`<div style="font-size:10px;color:var(--text3);margin:6px 0 3px;font-weight:500">${x.ds} (${dow(x.ds)})</div>`+x.items.map(i=>mvPickupRow(i,x.ds,true)).join('')).join('');
+  const prev3Pickup=past;
   let html='';
-  if(prev3Pickup.length){
-    html+=`<div style="font-size:11px;font-weight:600;color:var(--orange);margin-bottom:8px">📌 미완료 제품픽업 (최근 3일)</div>`;
-    prev3Pickup.forEach(({ds:pastDs,items:pastItems})=>{
-      html+=`<div style="font-size:10px;color:var(--text3);margin:6px 0 3px;font-weight:500">${pastDs} (${dow(pastDs)})</div>`;
-      pastItems.forEach(i=>{html+=mvPickupRow(i,pastDs,true);});
-    });
-    if(filtered.length)html+=`<div style="height:1px;background:var(--border);margin:10px 0"></div>`;
+  if(recent.length)html+=`<div style="font-size:11px;font-weight:600;color:var(--orange);margin-bottom:8px">📌 미완료 제품픽업 (최근 3일)</div>`+group(recent);
+  if(oldN){
+    const open=oldOpen===null?oldN<=20:oldOpen;
+    html+=`<button type="button" class="btn" style="width:100%;margin:8px 0;color:var(--red);text-align:left;min-height:40px" onclick="toggleOldPickup(${!open})">${open?'▾':'▸'} 3일 넘은 미완료 ${oldN}건 ${open?'접기':'보기'}</button>`;
+    if(open)html+=group(old);
   }
+  if(past.length&&filtered.length)html+=`<div style="height:1px;background:var(--border);margin:10px 0"></div>`;
   if(filtered.length){filtered.forEach(i=>{html+=mvPickupRow(i,ds,false);});}
   if(!filtered.length&&!prev3Pickup.length)html='<div class="mv-section-empty">등록된 제품픽업 없음</div>';
   document.getElementById('pickup-list').innerHTML=html;
@@ -864,7 +1045,7 @@ function mvPickupRow(i,ds,carry){
         ${carry?'<span class="mv-carry-lbl">전날 미완료</span>':''}
       </div>
       <div class="mv-meta">
-        ${i.loc?`<span class="bdg bdg-time">창고: ${esc(i.loc)}</span>`:''}
+        <button type="button" class="bdg bdg-time loc-chg" onclick="openLoc('${ds}','${i.id}')">창고: ${esc(i.loc||'선택')} ▾</button>
         ${i.note?`<span class="mv-chip">${esc(i.note)}</span>`:''}
         ${i.checkedAt?`<span class="mv-done-time">완료 ${i.checkedAt}</span>`:''}
       </div>
@@ -885,7 +1066,7 @@ function mvPickupRowHL(i,ds,sq){
         ${done?'<span class="mv-done-time">✓ 완료</span>':''}
       </div>
       <div class="mv-meta">
-        ${i.loc?`<span class="bdg bdg-time">창고: ${hlPick(i.loc,sq)}</span>`:''}
+        <button type="button" class="bdg bdg-time loc-chg" onclick="openLoc('${ds}','${i.id}')">창고: ${i.loc?hlPick(i.loc,sq):'선택'} ▾</button>
         ${i.note?`<span class="mv-chip">${hlPick(i.note,sq)}</span>`:''}
         ${i.checkedAt?`<span class="mv-done-time">완료 ${i.checkedAt}</span>`:''}
       </div>
@@ -929,7 +1110,7 @@ function renderEvList(sel){
   list.innerHTML=evs.map(ev=>`<div class="ev-item"><div class="ev-dot" style="background:${EC[ev.type]||'#888'}"></div><div class="ev-body"><div class="ev-ttl">${esc(ev.title)}</div><div class="ev-dt">${ev.date} (${dow(ev.date)}) · ${EL[ev.type]||ev.type}</div></div><button class="ev-del" onclick="delEv('${ev.id}')">✕</button></div>`).join('');
 }
 window.addEvent=function(){const t=document.getElementById('ev-title').value.trim(),d=document.getElementById('ev-date').value,ty=document.getElementById('ev-type').value;if(!t||!d)return;DB.events.push({id:'e'+Date.now(),title:t,date:d,type:ty});DB.events.sort((a,b)=>a.date.localeCompare(b.date));document.getElementById('ev-title').value='';saveMain();renderCal();};
-window.delEv=function(id){DB.events=DB.events.filter(e=>e.id!==id);saveMain();renderCal();};
+window.delEv=function(id){const ev=DB.events.find(e=>e.id===id);if(!ev||!confirm('일정을 삭제할까요?\n\n'+ev.title+' ('+ev.date+')'))return;DB.events=DB.events.filter(e=>e.id!==id);saveMain();renderCal();};
 document.getElementById('ev-date').value=todayStr;
 
 /* ── OFF ── */
@@ -949,7 +1130,7 @@ function renderOff(){
 window.startEdit=function(sid){const s=DB.staff.find(x=>x.id===sid);if(!s)return;const w=document.getElementById('nw-'+sid);w.innerHTML=`<input class="nm-inp" id="ni-${sid}" value="${esc(s.name)}" maxlength="10" onkeydown="if(event.key==='Enter')saveName('${sid}');if(event.key==='Escape')renderOff()"><button class="edit-btn" onclick="saveName('${sid}')">✓</button><button class="edit-btn" onclick="renderOff()">✕</button>`;setTimeout(()=>{const i=document.getElementById('ni-'+sid);if(i){i.focus();i.select();}},40);};
 window.saveName=function(sid){const i=document.getElementById('ni-'+sid);if(!i)return;const v=i.value.trim();if(!v)return;const s=DB.staff.find(x=>x.id===sid);if(s)s.name=v;saveMain();renderOff();renderTasks();};
 window.addOff=function(sid){const v=document.getElementById('od-'+sid).value;if(!v)return;if(!DB.off[sid])DB.off[sid]=[];if(!DB.off[sid].includes(v)){DB.off[sid].push(v);DB.off[sid].sort();}saveMain();renderOff();};
-window.removeOff=function(sid,di){DB.off[sid].splice(di,1);saveMain();renderOff();};
+window.removeOff=function(sid,di){if(!confirm('휴무를 삭제할까요?\n\n'+DB.off[sid][di]))return;DB.off[sid].splice(di,1);saveMain();renderOff();};
 window.addStaff=function(){const role=document.getElementById('new-role').value,name=document.getElementById('new-name').value.trim();if(!name)return;DB.staff.push({id:'s'+Date.now(),role,name});document.getElementById('new-name').value='';saveMain();renderOff();};
 window.removeStaff=function(id){if(!confirm('직원을 삭제하시겠습니까?'))return;DB.staff=DB.staff.filter(s=>s.id!==id);delete DB.off[id];saveMain();renderOff();};
 
@@ -957,7 +1138,7 @@ window.removeStaff=function(id){if(!confirm('직원을 삭제하시겠습니까?
 function sheetUrl(n){return`https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(n)}`;}
 function parseCSV(csv){return csv.trim().split('\n').map(line=>{const cells=[];let cur='',inQ=false;for(let i=0;i<line.length;i++){const c=line[i];if(c==='"'){if(inQ&&line[i+1]==='"'){cur+='"';i++;}else inQ=!inQ;}else if(c===','&&!inQ){cells.push(cur.trim());cur='';}else cur+=c;}cells.push(cur.trim());return cells;});}
 function nowStr(){const n=new Date();return n.getFullYear()+'.'+(n.getMonth()+1)+'.'+n.getDate()+' '+p2(n.getHours())+':'+p2(n.getMinutes());}
-async function loadSheet(sn){try{const r=await fetch(sheetUrl(sn));const csv=await r.text();const rows=parseCSV(csv);if(rows.length<1){INV[sn]={headers:[],rows:[],loadedAt:nowStr()};return;}INV[sn]={headers:rows[0],rows:rows.slice(1).filter(r=>r.some(c=>c)),loadedAt:nowStr()};}catch(e){INV[sn]={headers:[],rows:[],loadedAt:'',error:true};}}
+async function loadSheet(sn){try{const r=await fetch(sheetUrl(sn));if(!r.ok)throw new Error(r.status);const csv=await r.text();const rows=parseCSV(csv);if(rows.length<1){INV[sn]={headers:[],rows:[],loadedAt:nowStr()};return;}INV[sn]={headers:rows[0],rows:rows.slice(1).filter(r=>r.some(c=>c)),loadedAt:nowStr()};}catch(e){INV[sn]={headers:[],rows:[],loadedAt:'',error:true};}}
 async function loadAllSheets(){await Promise.all(SHEETS.map(s=>loadSheet(s.name)));}
 function renderInvPanel(){
   document.getElementById('inv-tabs').innerHTML=SHEETS.map((s,i)=>`<div class="inv-tab ${i===curInvSheet?'active':''}" onclick="switchInvSheet(${i})">${s.label}</div>`).join('');
@@ -998,9 +1179,10 @@ window.searchInv=function(){
   res.innerHTML=`<div style="font-size:11px;color:var(--text2);margin-bottom:8px">총 <b>${total}건</b></div>`+found.map(f=>`<div style="background:var(--bg);border:0.5px solid var(--border);border-radius:10px;padding:10px;margin-bottom:8px"><div style="font-size:11px;font-weight:500;background:var(--bg2);color:var(--text2);padding:2px 8px;border-radius:7px;display:inline-block;margin-bottom:7px">${f.label} · ${f.rows.length}건</div>${renderInvTable(f.headers,f.rows,q)}</div>`).join('');
 };
 
-window.addEventListener('online',()=>loadMain());
+window.addEventListener('online',()=>{showSync();saveMain();});
 window.addEventListener('offline',setSyncErr);
-loadMain();
+loadLocal();renderAll();
+onSnapshot(mainRef,onServer,()=>setSyncErr());
 // 재고 탭 클릭 시 로드
 setTimeout(()=>{
   const invTab=document.querySelectorAll('.tab')[6];
